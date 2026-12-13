@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Atelier IV — Quatre Jeux Originaux</title>
+  <meta name="description" content="Collection de quatre jeux vidéo originaux jouables dans le navigateur : Écho-Chrono, Synth-Dérive, Gravité & Portails, et Lumen." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2314171e'/%3E%3Ccircle cx='11' cy='11' r='4' fill='%23f59e0b'/%3E%3Ccircle cx='21' cy='11' r='4' fill='%23fb7185'/%3E%3Ccircle cx='11' cy='21' r='4' fill='%2338bdf8'/%3E%3Ccircle cx='21' cy='21' r='4' fill='%23fde68a'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- LAUNCHER MENU -->
+    <main id="menu-screen" class="menu-screen">
+      <header class="menu-header">
+        <div class="brand-block">
+          <span class="brand-kicker">Collection Originale · 4 Jeux</span>
+          <h1 class="brand-title">Atelier IV</h1>
+          <p class="brand-subtitle">
+            Choisissez votre univers : manipulation temporelle, roguelite musical, physique de portails ou jardin de lumière temps réel.
+          </p>
+        </div>
+        <div class="header-actions">
+          <div id="total-progress" class="progress-chip">Niveaux réussis : <strong>0/30</strong></div>
+          <button id="menu-mute-btn" type="button" class="btn">Son : On</button>
+        </div>
+      </header>
+
+      <section id="games-grid" class="games-grid" aria-label="Sélection des jeux"></section>
+
+      <footer class="menu-footer">
+        <span>Audio synthétisé en direct (Web Audio API) · Progression sauvegardée localement</span>
+        <span>Raccourcis : <kbd class="kbd">Échap</kbd> Menu · <kbd class="kbd">R</kbd> Recommencer · <kbd class="kbd">M</kbd> Son</span>
+      </footer>
+    </main>
+
+    <!-- GAME STAGE -->
+    <section id="game-screen" class="game-screen hidden" aria-label="Zone de jeu">
+      <header class="game-topbar">
+        <div class="topbar-left">
+          <button id="back-menu-btn" type="button" class="btn btn-ghost">← Menu</button>
+          <span class="topbar-game-name">
+            <span id="topbar-game-dot" class="card-dot"></span>
+            <span id="topbar-game-name">Jeu</span>
+          </span>
+        </div>
+
+        <div class="topbar-center">
+          <div id="hud-pills" class="hud-pills"></div>
+        </div>
+
+        <div class="topbar-right">
+          <button id="restart-btn" type="button" class="btn btn-ghost" title="Recommencer (R)">Recommencer</button>
+          <button id="game-mute-btn" type="button" class="btn btn-ghost" title="Couper/activer le son (M)">Son : On</button>
+        </div>
+      </header>
+
+      <div id="level-hint-banner" class="level-hint-banner hidden"></div>
+
+      <div class="stage-wrap">
+        <div class="canvas-frame">
+          <canvas id="game-canvas" width="960" height="600"></canvas>
+          <div id="touch-controls" class="touch-controls"></div>
+          <div id="stage-overlay" class="stage-overlay hidden">
+            <div id="overlay-card" class="overlay-card"></div>
+          </div>
+        </div>
+      </div>
+
+      <footer class="game-hintbar">
+        <div id="hint-keys" class="hint-keys"></div>
+        <div id="level-dots" class="level-dots" aria-label="Sélecteur de niveaux"></div>
+      </footer>
+    </section>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
