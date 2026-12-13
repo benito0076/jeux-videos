@@ -1,24 +1,20 @@
-// Vice Horizon 3D — Open-World 3D GTA-Style Action & Driving Game
-// Pure zero-dependency WebGL 3D renderer + 2D Radar/HUD overlay
-// Logical HUD resolution: 960 x 600
+// Vice Horizon 3D — Expanded Realistic Open-World 3D GTA Game (WebGL)
+// Features: 1200x1200 sprawling 6-district city, specular sunlight & sunset sky dome,
+// 38 animated 3D pedestrians, cruising AI traffic, detailed multi-part 3D cars,
+// streetlamps, traffic lights, crosswalks, marina pier & yachts, villas with pools,
+// shipping port, stunt park, 3D Police Helicopter, 5 missions + Armored Boss Truck.
 
 const HUD_W = 960;
 const HUD_H = 600;
 
-// City grid layout: 5 avenues along X and Z at [-220, -110, 0, 110, 220]
-const ROAD_COORDS = [-220, -110, 0, 110, 220];
-const ROAD_W = 26;
-const WORLD_MIN = -285;
-const WORLD_MAX = 285;
-const BEACH_X = 252;
+// Expanded 7x7 city avenue grid!
+const ROAD_COORDS = [-360, -240, -120, 0, 120, 240, 360];
+const ROAD_W = 28;
+const WORLD_MIN = -430;
+const WORLD_MAX = 430;
+const BEACH_X = 398;
 
-// ===================== TINY MATRIX MATH =====================
-
-function mat4Identity() {
-  const m = new Float32Array(16);
-  m[0] = m[5] = m[10] = m[15] = 1;
-  return m;
-}
+// ===================== MATRIX MATH =====================
 
 function mat4Perspective(fovRad, aspect, near, far) {
   const f = 1 / Math.tan(fovRad / 2);
@@ -33,9 +29,7 @@ function mat4Perspective(fovRad, aspect, near, far) {
 }
 
 function mat4LookAt(ex, ey, ez, cx, cy, cz, ux, uy, uz) {
-  let zx = ex - cx;
-  let zy = ey - cy;
-  let zz = ez - cz;
+  let zx = ex - cx, zy = ey - cy, zz = ez - cz;
   let len = Math.hypot(zx, zy, zz) || 1;
   zx /= len; zy /= len; zz /= len;
 
@@ -74,8 +68,8 @@ function mat4Mul(a, b) {
   return out;
 }
 
-// ===================== MESH BUILDER (POS + NORMAL + COLOR + EMISSIVE) =====================
-// 10 floats per vertex: x, y, z, nx, ny, nz, r, g, b, emissive
+// ===================== 3D MESH BUILDER =====================
+// 11 floats per vertex: x, y, z, nx, ny, nz, r, g, b, emissive, spec
 
 class MeshBuilder {
   constructor() {
@@ -86,154 +80,155 @@ class MeshBuilder {
     this.data.length = 0;
   }
 
-  pushQuad(p0, p1, p2, p3, nx, ny, nz, r, g, b, em = 0) {
-    const d = this.data;
-    // Triangle 1: 0, 1, 2
-    d.push(
-      p0[0], p0[1], p0[2], nx, ny, nz, r, g, b, em,
-      p1[0], p1[1], p1[2], nx, ny, nz, r, g, b, em,
-      p2[0], p2[1], p2[2], nx, ny, nz, r, g, b, em,
-      // Triangle 2: 0, 2, 3
-      p0[0], p0[1], p0[2], nx, ny, nz, r, g, b, em,
-      p2[0], p2[1], p2[2], nx, ny, nz, r, g, b, em,
-      p3[0], p3[1], p3[2], nx, ny, nz, r, g, b, em,
+  pushTri(p0, p1, p2, nx, ny, nz, r, g, b, em = 0, spec = 0) {
+    this.data.push(
+      p0[0], p0[1], p0[2], nx, ny, nz, r, g, b, em, spec,
+      p1[0], p1[1], p1[2], nx, ny, nz, r, g, b, em, spec,
+      p2[0], p2[1], p2[2], nx, ny, nz, r, g, b, em, spec,
     );
   }
 
-  // Axis-aligned box centered at (cx, cy, cz) with size (sx, sy, sz)
-  addBox(cx, cy, cz, sx, sy, sz, col, em = 0) {
-    const hx = sx * 0.5;
-    const hy = sy * 0.5;
-    const hz = sz * 0.5;
+  pushQuad(p0, p1, p2, p3, nx, ny, nz, r, g, b, em = 0, spec = 0) {
+    this.data.push(
+      p0[0], p0[1], p0[2], nx, ny, nz, r, g, b, em, spec,
+      p1[0], p1[1], p1[2], nx, ny, nz, r, g, b, em, spec,
+      p2[0], p2[1], p2[2], nx, ny, nz, r, g, b, em, spec,
+      p0[0], p0[1], p0[2], nx, ny, nz, r, g, b, em, spec,
+      p2[0], p2[1], p2[2], nx, ny, nz, r, g, b, em, spec,
+      p3[0], p3[1], p3[2], nx, ny, nz, r, g, b, em, spec,
+    );
+  }
+
+  addBox(cx, cy, cz, sx, sy, sz, col, em = 0, spec = 0) {
+    const hx = sx * 0.5, hy = sy * 0.5, hz = sz * 0.5;
     const [r, g, b] = col;
     const x0 = cx - hx, x1 = cx + hx;
     const y0 = cy - hy, y1 = cy + hy;
     const z0 = cz - hz, z1 = cz + hz;
 
-    // Top (+Y)
-    this.pushQuad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], 0, 1, 0, r, g, b, em);
-    // Front (+Z)
-    this.pushQuad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], 0, 0, 1, r, g, b, em);
-    // Back (-Z)
-    this.pushQuad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], 0, 0, -1, r, g, b, em);
-    // Right (+X)
-    this.pushQuad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], 1, 0, 0, r, g, b, em);
-    // Left (-X)
-    this.pushQuad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], -1, 0, 0, r, g, b, em);
-    // Bottom (-Y) only needed if elevated, skip for ground boxes or include for cars:
-    if (y0 > 0.1) {
-      this.pushQuad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], 0, -1, 0, r * 0.7, g * 0.7, b * 0.7, em);
+    this.pushQuad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], 0, 1, 0, r, g, b, em, spec);
+    this.pushQuad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], 0, 0, 1, r, g, b, em, spec);
+    this.pushQuad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], 0, 0, -1, r, g, b, em, spec);
+    this.pushQuad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], 1, 0, 0, r, g, b, em, spec);
+    this.pushQuad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], -1, 0, 0, r, g, b, em, spec);
+    if (y0 > 0.25) {
+      this.pushQuad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], 0, -1, 0, r * 0.72, g * 0.72, b * 0.72, em, 0);
     }
   }
 
-  // Rotated box around Y axis (yaw) centered at (cx, cy, cz)
-  addRotBox(cx, cy, cz, sx, sy, sz, yaw, col, em = 0) {
-    const c = Math.cos(yaw);
-    const s = Math.sin(yaw);
-    const hx = sx * 0.5;
-    const hy = sy * 0.5;
-    const hz = sz * 0.5;
+  addRotBox(cx, cy, cz, sx, sy, sz, yaw, col, em = 0, spec = 0) {
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const hx = sx * 0.5, hy = sy * 0.5, hz = sz * 0.5;
     const [r, g, b] = col;
 
-    const xf = (lx, ly, lz) => [
-      cx + lx * c + lz * s,
-      cy + ly,
-      cz - lx * s + lz * c,
-    ];
-    const nf = (nx, ny, nz) => [
-      nx * c + nz * s,
-      ny,
-      -nx * s + nz * c,
-    ];
+    const xf = (lx, ly, lz) => [cx + lx * c + lz * s, cy + ly, cz - lx * s + lz * c];
+    const nf = (nx, ny, nz) => [nx * c + nz * s, ny, -nx * s + nz * c];
 
-    const v000 = xf(-hx, -hy, -hz);
-    const v100 = xf(hx, -hy, -hz);
-    const v110 = xf(hx, hy, -hz);
-    const v010 = xf(-hx, hy, -hz);
-    const v001 = xf(-hx, -hy, hz);
-    const v101 = xf(hx, -hy, hz);
-    const v111 = xf(hx, hy, hz);
-    const v011 = xf(-hx, hy, hz);
+    const v000 = xf(-hx, -hy, -hz), v100 = xf(hx, -hy, -hz), v110 = xf(hx, hy, -hz), v010 = xf(-hx, hy, -hz);
+    const v001 = xf(-hx, -hy, hz), v101 = xf(hx, -hy, hz), v111 = xf(hx, hy, hz), v011 = xf(-hx, hy, hz);
 
     let n = nf(0, 1, 0);
-    this.pushQuad(v011, v111, v110, v010, n[0], n[1], n[2], r, g, b, em);
+    this.pushQuad(v011, v111, v110, v010, n[0], n[1], n[2], r, g, b, em, spec);
     n = nf(0, 0, 1);
-    this.pushQuad(v001, v101, v111, v011, n[0], n[1], n[2], r, g, b, em);
+    this.pushQuad(v001, v101, v111, v011, n[0], n[1], n[2], r, g, b, em, spec);
     n = nf(0, 0, -1);
-    this.pushQuad(v100, v000, v010, v110, n[0], n[1], n[2], r, g, b, em);
+    this.pushQuad(v100, v000, v010, v110, n[0], n[1], n[2], r, g, b, em, spec);
     n = nf(1, 0, 0);
-    this.pushQuad(v101, v100, v110, v111, n[0], n[1], n[2], r, g, b, em);
+    this.pushQuad(v101, v100, v110, v111, n[0], n[1], n[2], r, g, b, em, spec);
     n = nf(-1, 0, 0);
-    this.pushQuad(v000, v001, v011, v010, n[0], n[1], n[2], r, g, b, em);
+    this.pushQuad(v000, v001, v011, v010, n[0], n[1], n[2], r, g, b, em, spec);
   }
 
-  // Flat horizontal plane patch at y
-  addPlane(cx, y, cz, sx, sz, col, em = 0) {
-    const hx = sx * 0.5;
-    const hz = sz * 0.5;
+  addPlane(cx, y, cz, sx, sz, col, em = 0, spec = 0) {
+    const hx = sx * 0.5, hz = sz * 0.5;
     const [r, g, b] = col;
     this.pushQuad(
-      [cx - hx, y, cz + hz],
-      [cx + hx, y, cz + hz],
-      [cx + hx, y, cz - hz],
-      [cx - hx, y, cz - hz],
-      0, 1, 0, r, g, b, em,
+      [cx - hx, y, cz + hz], [cx + hx, y, cz + hz],
+      [cx + hx, y, cz - hz], [cx - hx, y, cz - hz],
+      0, 1, 0, r, g, b, em, spec,
     );
   }
 
-  // 3D Stunt ramp rising along +Z (rotated by yaw)
+  addRotPlane(cx, y, cz, sx, sz, yaw, col, em = 0, spec = 0) {
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const hx = sx * 0.5, hz = sz * 0.5;
+    const [r, g, b] = col;
+    const xf = (lx, lz) => [cx + lx * c + lz * s, y, cz - lx * s + lz * c];
+    this.pushQuad(xf(-hx, hz), xf(hx, hz), xf(hx, -hz), xf(-hx, -hz), 0, 1, 0, r, g, b, em, spec);
+  }
+
+  // Pyramid / pitched roof for coastal villas & beach umbrellas
+  addPyramid(cx, baseY, cz, sx, sy, sz, col, em = 0, spec = 0) {
+    const hx = sx * 0.5, hz = sz * 0.5;
+    const [r, g, b] = col;
+    const top = [cx, baseY + sy, cz];
+    const p00 = [cx - hx, baseY, cz - hz];
+    const p10 = [cx + hx, baseY, cz - hz];
+    const p11 = [cx + hx, baseY, cz + hz];
+    const p01 = [cx - hx, baseY, cz + hz];
+    this.pushTri(p01, p11, top, 0, 0.65, 0.75, r, g, b, em, spec);
+    this.pushTri(p11, p10, top, 0.75, 0.65, 0, r, g, b, em, spec);
+    this.pushTri(p10, p00, top, 0, 0.65, -0.75, r, g, b, em, spec);
+    this.pushTri(p00, p01, top, -0.75, 0.65, 0, r, g, b, em, spec);
+  }
+
   addRamp(cx, cz, width, length, height, yaw, col) {
-    const c = Math.cos(yaw);
-    const s = Math.sin(yaw);
-    const hw = width * 0.5;
-    const hl = length * 0.5;
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const hw = width * 0.5, hl = length * 0.5;
     const [r, g, b] = col;
     const xf = (lx, ly, lz) => [cx + lx * c + lz * s, ly, cz - lx * s + lz * c];
+    const fl = xf(-hw, 0.06, -hl), fr = xf(hw, 0.06, -hl);
+    const bl = xf(-hw, height, hl), br = xf(hw, height, hl);
+    const bbl = xf(-hw, 0, hl), bbr = xf(hw, 0, hl);
 
-    const fl = xf(-hw, 0.05, -hl);
-    const fr = xf(hw, 0.05, -hl);
-    const bl = xf(-hw, height, hl);
-    const br = xf(hw, height, hl);
-    const bbl = xf(-hw, 0, hl);
-    const bbr = xf(hw, 0, hl);
-
-    // Slope normal
-    const ny = length / Math.hypot(length, height);
-    const nz = -height / Math.hypot(length, height);
-    const snx = nz * s;
-    const snz = nz * c;
-    this.pushQuad(fl, fr, br, bl, snx, ny, snz, r, g, b, 0.05);
-    // Back vertical face
-    this.pushQuad(bbl, bbr, br, bl, s, 0, c, r * 0.65, g * 0.65, b * 0.65, 0);
-    // Side walls (as degenerate quads)
-    this.pushQuad(fl, bbl, bl, bl, -c, 0, s, r * 0.75, g * 0.75, b * 0.75, 0);
-    this.pushQuad(bbr, fr, br, br, c, 0, -s, r * 0.75, g * 0.75, b * 0.75, 0);
+    const hyp = Math.hypot(length, height);
+    const ny = length / hyp, nz = -height / hyp;
+    this.pushQuad(fl, fr, br, bl, nz * s, ny, nz * c, r, g, b, 0.08, 0.2);
+    this.pushQuad(bbl, bbr, br, bl, s, 0, c, r * 0.6, g * 0.6, b * 0.6, 0, 0);
+    this.pushTri(fl, bbl, bl, -c, 0, s, r * 0.72, g * 0.72, b * 0.72, 0, 0);
+    this.pushTri(bbr, fr, br, c, 0, -s, r * 0.72, g * 0.72, b * 0.72, 0, 0);
   }
 }
 
-// ===================== WEBGL SHADERS =====================
+// ===================== REALISTIC SUNSET & SPECULAR SHADERS =====================
 
 const VS_SRC = `
 attribute vec3 aPos;
 attribute vec3 aNorm;
 attribute vec3 aCol;
 attribute float aEm;
+attribute float aSpec;
 
 uniform mat4 uMVP;
 uniform vec3 uCamPos;
 
 varying vec3 vColor;
 varying float vFog;
+varying float vHeight;
 
 void main() {
   gl_Position = uMVP * vec4(aPos, 1.0);
-  vec3 sunDir = normalize(vec3(0.55, 0.72, -0.42));
-  float ndl = max(dot(normalize(aNorm), sunDir), 0.0);
-  float hemi = 0.42 + 0.24 * max(aNorm.y, 0.0);
-  vec3 lit = aCol * (hemi + ndl * 0.62);
-  vColor = mix(lit, aCol * 1.25, aEm);
+  vec3 N = normalize(aNorm);
+  vec3 sunDir = normalize(vec3(0.62, 0.48, -0.62));
+  vec3 viewDir = normalize(uCamPos - aPos);
+
+  float ndl = max(dot(N, sunDir), 0.0);
+  // Warm golden-hour direct sun + cool twilight sky ambient + warm ground bounce
+  vec3 sunColor = vec3(1.08, 0.86, 0.68);
+  vec3 skyAmb = mix(vec3(0.24, 0.22, 0.30), vec3(0.42, 0.44, 0.56), max(N.y, 0.0));
+  vec3 lit = aCol * (skyAmb + sunColor * ndl * 0.72);
+
+  // Specular highlight for glossy car paint, glass skyscrapers, and ocean!
+  if (aSpec > 0.01 && ndl > 0.0) {
+    vec3 H = normalize(sunDir + viewDir);
+    float specAmt = pow(max(dot(N, H), 0.0), 28.0) * aSpec;
+    lit += vec3(1.0, 0.88, 0.74) * specAmt * 0.65;
+  }
+
+  vColor = mix(lit, aCol * 1.28, aEm);
   float dist = length(aPos - uCamPos);
-  vFog = clamp((dist - 150.0) / 300.0, 0.0, 0.88);
+  vFog = clamp((dist - 190.0) / 420.0, 0.0, 0.86);
+  vHeight = aPos.y;
 }
 `;
 
@@ -241,9 +236,13 @@ const FS_SRC = `
 precision mediump float;
 varying vec3 vColor;
 varying float vFog;
+varying float vHeight;
 
 void main() {
-  vec3 fogCol = vec3(0.30, 0.19, 0.26);
+  // Smooth golden-sunset to dusk-blue atmospheric horizon fog
+  vec3 horizonFog = vec3(0.56, 0.31, 0.34);
+  vec3 upperFog = vec3(0.18, 0.17, 0.29);
+  vec3 fogCol = mix(horizonFog, upperFog, clamp(vHeight / 120.0, 0.0, 1.0));
   vec3 col = mix(vColor, fogCol, vFog);
   gl_FragColor = vec4(col, 1.0);
 }
@@ -259,142 +258,306 @@ function compileShader(gl, type, src) {
   return s;
 }
 
-// ===================== CITY GENERATION =====================
+// ===================== SPRAWLING 6-DISTRICT CITY GENERATOR =====================
 
 function buildCityData() {
   const buildings = [];
   const ramps = [];
   const garages = [
-    { x: -165, z: -165, r: 16, name: 'Atelier Nord' },
-    { x: 165, z: 165, r: 16, name: 'Atelier Marina' },
+    { x: -300, z: -300, r: 19, name: 'Atelier Nord-Ouest' },
+    { x: 300, z: 300, r: 19, name: 'Atelier Marina' },
+    { x: -300, z: 60, r: 19, name: 'Atelier Docks' },
   ];
-  const palmTrees = [];
   const staticMesh = new MeshBuilder();
 
-  // Base ground + beach + ocean
-  staticMesh.addPlane(0, -0.08, 0, 720, 720, [0.16, 0.22, 0.18]); // City turf base
-  staticMesh.addPlane(275, -0.02, 0, 52, 700, [0.76, 0.66, 0.48]); // Warm coastal sand
-  staticMesh.addPlane(385, -0.12, 0, 200, 800, [0.08, 0.42, 0.56], 0.12); // Turquoise ocean
-
-  // Roads (asphalt + yellow dashed lines)
-  for (const rc of ROAD_COORDS) {
-    // North-South road at x = rc
-    staticMesh.addPlane(rc, 0.02, 0, ROAD_W, 520, [0.14, 0.15, 0.18]);
-    // East-West road at z = rc
-    staticMesh.addPlane(0, 0.025, rc, 520, ROAD_W, [0.14, 0.15, 0.18]);
-
-    // Dashed lane markings
-    for (let t = -245; t <= 245; t += 16) {
-      const nearCross = ROAD_COORDS.some((c) => Math.abs(t - c) < ROAD_W * 0.68);
-      if (nearCross) continue;
-      staticMesh.addPlane(rc, 0.04, t, 0.7, 7.5, [0.95, 0.76, 0.24], 0.35);
-      staticMesh.addPlane(t, 0.04, rc, 7.5, 0.7, [0.95, 0.76, 0.24], 0.35);
-    }
-  }
-
-  // City blocks between avenues
-  const blockCenters = [-165, -55, 55, 165];
-  const palettes = [
-    [0.86, 0.52, 0.46], // Vice Coral
-    [0.26, 0.66, 0.72], // Coastal Teal
-    [0.88, 0.78, 0.62], // Warm Sandstone
-    [0.34, 0.42, 0.54], // Steel Glass
-    [0.84, 0.62, 0.36], // Amber Art-Deco
-    [0.42, 0.56, 0.58], // Mint Concrete
-  ];
-
-  // Deterministic PRNG for consistent layout
-  let seed = 4219;
+  let seed = 9173;
   const rand = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 4294967296;
   };
+
+  // --- 3D SUNSET SKY BACKDROP BANDS + SETTING SUN ORB ---
+  // Far sky ring walls (emissive=1 so they form a rich twilight-to-coral sunset panorama!)
+  const skyDist = 520;
+  const skyWalls = [
+    [0, 0, -skyDist, 1200, 1],
+    [0, 0, skyDist, 1200, 1],
+    [skyDist, 0, 0, 1200, 0],
+    [-skyDist, 0, 0, 1200, 0],
+  ];
+  for (const [wx, , wz, span, isZ] of skyWalls) {
+    // Low golden-coral horizon band + mid rose dusk + upper night-indigo band
+    const bands = [
+      [25, 60, [0.68, 0.34, 0.32]],
+      [90, 80, [0.34, 0.21, 0.34]],
+      [180, 120, [0.12, 0.14, 0.26]],
+    ];
+    for (const [by, bh, bcol] of bands) {
+      if (isZ) staticMesh.addBox(wx, by, wz, span, bh, 4, bcol, 1.0, 0);
+      else staticMesh.addBox(wx, by, wz, 4, bh, span, bcol, 1.0, 0);
+    }
+  }
+  // Glowing Golden Sunset Sun Disc in the East-North-East sky!
+  staticMesh.addBox(460, 68, -360, 48, 48, 8, [1.0, 0.84, 0.46], 1.0, 0);
+  staticMesh.addBox(465, 68, -364, 74, 74, 6, [0.98, 0.48, 0.28], 0.9, 0);
+
+  // --- GROUND, SANDY BEACH, SHIMMERING OCEAN & MARINA PIER ---
+  staticMesh.addPlane(-40, -0.08, 0, 960, 1020, [0.16, 0.23, 0.19]); // Urban base
+  staticMesh.addPlane(432, -0.02, 0, 76, 1020, [0.80, 0.69, 0.50]); // Golden sand beach
+  staticMesh.addPlane(575, -0.14, 0, 230, 1120, [0.06, 0.42, 0.58], 0.16, 0.85); // Glossy turquoise ocean
+  // Foam shoreline strip
+  staticMesh.addPlane(467, -0.05, 0, 8, 1020, [0.82, 0.92, 0.96], 0.35, 0.2);
+
+  // Wooden Marina Pier jutting into the ocean at z = 180!
+  staticMesh.addBox(486, 1.2, 180, 72, 0.9, 14, [0.46, 0.33, 0.22]);
+  for (let px = 456; px <= 518; px += 12) {
+    staticMesh.addBox(px, 0.2, 174, 1.2, 2.4, 1.2, [0.32, 0.22, 0.14]);
+    staticMesh.addBox(px, 0.2, 186, 1.2, 2.4, 1.2, [0.32, 0.22, 0.14]);
+  }
+  // Two 3D Yachts moored next to the Marina Pier!
+  for (const [yx, yz, yYaw] of [[498, 155, 0.15], [505, 206, -0.2]]) {
+    staticMesh.addRotBox(yx, 0.8, yz, 6.2, 1.8, 18, yYaw, [0.94, 0.96, 0.98], 0, 0.6);
+    staticMesh.addRotBox(yx, 2.2, yz - 1, 4.4, 1.6, 8.5, yYaw, [0.14, 0.36, 0.48], 0, 0.7);
+    staticMesh.addRotBox(yx, 3.2, yz - 1.5, 3.4, 0.6, 5.5, yYaw, [0.95, 0.95, 0.96], 0, 0.4);
+  }
+  // Beach Lifeguard Tower & Colorful Beach Umbrellas!
+  staticMesh.addBox(434, 3.2, 40, 6.5, 4.2, 6.5, [0.92, 0.28, 0.32]);
+  staticMesh.addBox(434, 0.8, 40, 5.6, 2.2, 5.6, [0.56, 0.42, 0.28]);
+  staticMesh.addPyramid(434, 5.3, 40, 8.2, 2.5, 8.2, [0.96, 0.92, 0.86]);
+  const umbrellaColors = [[0.96, 0.36, 0.38], [0.22, 0.78, 0.86], [0.98, 0.76, 0.22], [0.24, 0.82, 0.56]];
+  for (let uz = -310; uz <= 320; uz += 44) {
+    if (Math.abs(uz - 180) < 28 || Math.abs(uz - 40) < 22) continue;
+    const ux = 426 + ((uz * 7) % 18);
+    staticMesh.addBox(ux, 1.8, uz, 0.35, 3.6, 0.35, [0.8, 0.8, 0.82]);
+    staticMesh.addPyramid(ux, 3.2, uz, 6.2, 1.4, 6.2, umbrellaColors[Math.abs(uz) % umbrellaColors.length]);
+  }
+
+  // --- 7x7 MAJOR BOULEVARDS, CROSSWALKS, STREETLAMPS & TRAFFIC LIGHTS ---
+  for (const rc of ROAD_COORDS) {
+    staticMesh.addPlane(rc, 0.02, 0, ROAD_W, 800, [0.13, 0.14, 0.17], 0, 0.12);
+    staticMesh.addPlane(0, 0.025, rc, 800, ROAD_W, [0.13, 0.14, 0.17], 0, 0.12);
+
+    // Dashed yellow center lines
+    for (let t = -384; t <= 384; t += 16) {
+      if (ROAD_COORDS.some((c) => Math.abs(t - c) < ROAD_W * 0.72)) continue;
+      staticMesh.addPlane(rc, 0.045, t, 0.75, 7.2, [0.96, 0.78, 0.24], 0.3);
+      staticMesh.addPlane(t, 0.045, rc, 7.2, 0.75, [0.96, 0.78, 0.24], 0.3);
+    }
+  }
+
+  // White Zebra Crosswalks + 3D Traffic Lights at intersections!
+  for (const rx of ROAD_COORDS) {
+    for (const rz of ROAD_COORDS) {
+      for (let s = -9; s <= 9; s += 3.6) {
+        staticMesh.addPlane(rx + s, 0.05, rz - ROAD_W * 0.58, 1.5, 4.2, [0.9, 0.92, 0.94], 0.15);
+        staticMesh.addPlane(rx + s, 0.05, rz + ROAD_W * 0.58, 1.5, 4.2, [0.9, 0.92, 0.94], 0.15);
+        staticMesh.addPlane(rx - ROAD_W * 0.58, 0.05, rz + s, 4.2, 1.5, [0.9, 0.92, 0.94], 0.15);
+        staticMesh.addPlane(rx + ROAD_W * 0.58, 0.05, rz + s, 4.2, 1.5, [0.9, 0.92, 0.94], 0.15);
+      }
+      // Traffic light pole on SE corner of inner intersections
+      if (Math.abs(rx) <= 240 && Math.abs(rz) <= 240) {
+        const px = rx + ROAD_W * 0.58;
+        const pz = rz + ROAD_W * 0.58;
+        staticMesh.addBox(px, 4.6, pz, 0.55, 9.2, 0.55, [0.22, 0.24, 0.28]);
+        staticMesh.addBox(px - 2.6, 8.8, pz, 5.2, 0.45, 0.45, [0.22, 0.24, 0.28]);
+        staticMesh.addBox(px - 3.6, 8.2, pz, 1.1, 2.2, 0.9, [0.1, 0.11, 0.13]);
+        staticMesh.addBox(px - 3.6, 8.75, pz, 0.7, 0.45, 1.0, [0.98, 0.22, 0.22], 0.95);
+        staticMesh.addBox(px - 3.6, 7.65, pz, 0.7, 0.45, 1.0, [0.22, 0.96, 0.52], 0.95);
+      }
+    }
+  }
+
+  // Helper: add realistic 3D Palm Tree (slightly curved multi-segment trunk + 6 fronds + contact shadow)
+  const addPalm = (px, pz) => {
+    staticMesh.addPlane(px, 0.48, pz, 5.2, 5.2, [0.08, 0.11, 0.1]);
+    staticMesh.addBox(px, 2.2, pz, 1.0, 4.4, 1.0, [0.46, 0.33, 0.22]);
+    staticMesh.addBox(px + 0.35, 6.2, pz + 0.2, 0.85, 4.2, 0.85, [0.5, 0.36, 0.24]);
+    staticMesh.addBox(px + 0.65, 9.6, pz + 0.35, 0.7, 3.2, 0.7, [0.54, 0.4, 0.26]);
+    const tx = px + 0.7, tz = pz + 0.35;
+    for (let f = 0; f < 5; f++) {
+      const a = f * 1.25 + (px * 0.1);
+      staticMesh.addRotBox(tx + Math.cos(a) * 2.4, 11.1, tz + Math.sin(a) * 2.4, 5.2, 0.55, 1.7, -a, [0.16, 0.58 + (f % 2) * 0.08, 0.3]);
+    }
+  };
+
+  // Helper: add 3D Streetlamp
+  const addLamp = (lx, lz) => {
+    staticMesh.addBox(lx, 4.2, lz, 0.42, 8.4, 0.42, [0.26, 0.28, 0.32]);
+    staticMesh.addBox(lx, 8.4, lz, 1.8, 0.45, 1.8, [1.0, 0.88, 0.56], 1.0);
+  };
+
+  // --- 6x6 CITY BLOCKS (36 DISTINCT BLOCKS ACROSS 6 DISTRICTS!) ---
+  const blockCenters = [-300, -180, -60, 60, 180, 300];
+  const palettes = [
+    [0.86, 0.52, 0.46], // Vice Coral
+    [0.24, 0.62, 0.70], // Ocean Glass Teal
+    [0.88, 0.79, 0.64], // Art-Deco Sandstone
+    [0.32, 0.40, 0.52], // Corporate Steel
+    [0.84, 0.60, 0.34], // Warm Amber Stone
+    [0.44, 0.58, 0.58], // Coastal Concrete
+    [0.78, 0.66, 0.74], // Pastel Dusk Plaza
+  ];
 
   for (let bx = 0; bx < blockCenters.length; bx++) {
     for (let bz = 0; bz < blockCenters.length; bz++) {
       const cx = blockCenters[bx];
       const cz = blockCenters[bz];
 
-      // Sidewalk plinth for each block
-      staticMesh.addBox(cx, 0.22, cz, 78, 0.44, 78, [0.34, 0.36, 0.4]);
+      // Raised sidewalk plinth + curb
+      staticMesh.addBox(cx, 0.24, cz, 86, 0.48, 86, [0.35, 0.37, 0.41]);
+      // Corner streetlamps on alternating blocks
+      if ((bx + bz) % 2 === 0) {
+        addLamp(cx - 40, cz - 40);
+        addLamp(cx + 40, cz + 40);
+      }
 
-      // Garage blocks (-165,-165) and (165,165) -> Paint & Repair Garages!
+      // 1. PAINT & REPAIR GARAGES (3 across the city!)
       const isGarage = garages.some((g) => Math.abs(g.x - cx) < 5 && Math.abs(g.z - cz) < 5);
       if (isGarage) {
-        staticMesh.addPlane(cx, 0.47, cz, 56, 56, [0.16, 0.24, 0.22]);
-        // Garage awning pillars + glowing emerald sign
-        staticMesh.addBox(cx - 18, 4.5, cz - 14, 2.5, 9, 2.5, [0.7, 0.75, 0.8]);
-        staticMesh.addBox(cx + 18, 4.5, cz - 14, 2.5, 9, 2.5, [0.7, 0.75, 0.8]);
-        staticMesh.addBox(cx, 9.2, cz - 14, 40, 2.2, 10, [0.14, 0.78, 0.56], 0.55);
-        staticMesh.addPlane(cx, 0.5, cz + 6, 26, 26, [0.2, 0.86, 0.62], 0.5);
+        staticMesh.addPlane(cx, 0.5, cz, 66, 66, [0.15, 0.22, 0.21]);
+        staticMesh.addBox(cx - 22, 4.8, cz - 16, 2.8, 9.6, 2.8, [0.74, 0.78, 0.82]);
+        staticMesh.addBox(cx + 22, 4.8, cz - 16, 2.8, 9.6, 2.8, [0.74, 0.78, 0.82]);
+        staticMesh.addBox(cx, 9.8, cz - 16, 48, 2.6, 12, [0.14, 0.82, 0.58], 0.65);
+        staticMesh.addPlane(cx, 0.54, cz + 6, 30, 30, [0.18, 0.88, 0.62], 0.48);
         continue;
       }
 
-      // Central Park Plaza (-55, -55)
-      if (bx === 1 && bz === 1) {
-        staticMesh.addPlane(cx, 0.47, cz, 70, 70, [0.18, 0.44, 0.28]);
-        // Central fountain
-        staticMesh.addBox(cx, 1.2, cz, 18, 1.6, 18, [0.78, 0.76, 0.72]);
-        staticMesh.addPlane(cx, 2.05, cz, 14, 14, [0.22, 0.76, 0.92], 0.45);
-        staticMesh.addBox(cx, 3.8, cz, 3.5, 4.5, 3.5, [0.85, 0.82, 0.76]);
-        buildings.push({ x: cx, z: cz, hx: 9.5, hz: 9.5, h: 4 });
-        palmTrees.push([cx - 24, cz - 24], [cx + 24, cz - 24], [cx - 24, cz + 24], [cx + 24, cz + 24]);
+      // 2. CENTRAL PARK & MULTI-TIER FOUNTAIN (-60, -60) and (-60, 60)
+      if (bx === 2 && (bz === 2 || bz === 3)) {
+        staticMesh.addPlane(cx, 0.5, cz, 78, 78, [0.17, 0.45, 0.27]);
+        // Paved cross pathways
+        staticMesh.addPlane(cx, 0.52, cz, 10, 78, [0.58, 0.56, 0.52]);
+        staticMesh.addPlane(cx, 0.52, cz, 78, 10, [0.58, 0.56, 0.52]);
+        if (bz === 2) {
+          // Grand Plaza Fountain
+          staticMesh.addBox(cx, 1.1, cz, 22, 1.5, 22, [0.80, 0.78, 0.74]);
+          staticMesh.addPlane(cx, 1.9, cz, 18, 18, [0.18, 0.76, 0.94], 0.45, 0.8);
+          staticMesh.addBox(cx, 3.5, cz, 8, 2.4, 8, [0.84, 0.82, 0.78]);
+          staticMesh.addBox(cx, 6.2, cz, 3, 4.5, 3, [0.45, 0.88, 0.98], 0.7);
+          buildings.push({ x: cx, z: cz, hx: 11.5, hz: 11.5, h: 4 });
+        } else {
+          // Park Gazebo Pavilion
+          staticMesh.addBox(cx, 0.9, cz, 18, 0.8, 18, [0.76, 0.72, 0.66]);
+          for (const [gx, gz] of [[-7, -7], [7, -7], [-7, 7], [7, 7]]) {
+            staticMesh.addBox(cx + gx, 4.2, cz + gz, 1.2, 6.2, 1.2, [0.9, 0.88, 0.84]);
+          }
+          staticMesh.addPyramid(cx, 7.2, cz, 20, 4.5, 20, [0.78, 0.36, 0.32]);
+        }
+        // Wooden Park Benches + Palm Trees
+        staticMesh.addBox(cx - 18, 1.2, cz - 8, 5, 1.1, 1.8, [0.52, 0.34, 0.2]);
+        staticMesh.addBox(cx + 18, 1.2, cz + 8, 5, 1.1, 1.8, [0.52, 0.34, 0.2]);
+        addPalm(cx - 28, cz - 28);
+        addPalm(cx + 28, cz - 28);
+        addPalm(cx - 28, cz + 28);
+        addPalm(cx + 28, cz + 28);
         continue;
       }
 
-      // Stunt Park Yard (-165, 165)
-      if (bx === 0 && bz === 3) {
-        staticMesh.addPlane(cx, 0.47, cz, 72, 72, [0.24, 0.24, 0.27]);
-        ramps.push({ x: cx - 16, z: cz, w: 12, l: 22, h: 5.5, yaw: 0 });
-        ramps.push({ x: cx + 16, z: cz, w: 12, l: 22, h: 5.5, yaw: Math.PI });
+      // 3. STUNT YARD (-300, 300)
+      if (bx === 0 && bz === 5) {
+        staticMesh.addPlane(cx, 0.5, cz, 80, 80, [0.22, 0.23, 0.26]);
+        ramps.push({ x: cx - 18, z: cz, w: 13, l: 24, h: 6.2, yaw: 0 });
+        ramps.push({ x: cx + 18, z: cz, w: 13, l: 24, h: 6.2, yaw: Math.PI });
         continue;
       }
 
-      // Standard city block: 2 to 3 skyscrapers/buildings with generous alley spacing
+      // 4. INDUSTRIAL SHIPPING PORT (South-West: bx <= 1, bz >= 4)
+      if (bx <= 1 && bz >= 4) {
+        staticMesh.addPlane(cx, 0.5, cz, 82, 82, [0.26, 0.27, 0.29]);
+        const contCols = [[0.78, 0.24, 0.24], [0.18, 0.52, 0.66], [0.88, 0.66, 0.18], [0.22, 0.36, 0.58]];
+        for (let ci = 0; ci < 3; ci++) {
+          const ox = -24 + ci * 24;
+          const oz = -10 + (ci % 2) * 18;
+          const col1 = contCols[(bx + bz + ci) % contCols.length];
+          const col2 = contCols[(bx + bz + ci + 2) % contCols.length];
+          staticMesh.addBox(cx + ox, 3.5, cz + oz, 12, 6, 26, col1);
+          if (ci !== 1) staticMesh.addBox(cx + ox, 9.5, cz + oz, 12, 6, 26, col2);
+          buildings.push({ x: cx + ox, z: cz + oz, hx: 6.5, hz: 13.5, h: 12 });
+        }
+        // Yellow Port Gantry Crane
+        staticMesh.addBox(cx + 26, 14, cz - 28, 3.2, 28, 3.2, [0.95, 0.74, 0.16]);
+        staticMesh.addBox(cx + 8, 27, cz - 28, 42, 2.8, 3.2, [0.95, 0.74, 0.16]);
+        continue;
+      }
+
+      // 5. COASTAL VILLAS & POOLS (North-West: bx <= 1, bz <= 1)
+      if (bx <= 1 && bz <= 1) {
+        staticMesh.addPlane(cx, 0.5, cz, 80, 80, [0.22, 0.44, 0.26]); // Lush estate gardens
+        for (const [vx, vz] of [[-18, -18], [18, 18]]) {
+          staticMesh.addBox(cx + vx, 5.2, cz + vz, 28, 9.5, 24, [0.94, 0.90, 0.84]);
+          staticMesh.addPyramid(cx + vx, 10.0, cz + vz, 31, 5.5, 27, [0.76, 0.36, 0.26]);
+          // Glowing warm villa windows
+          staticMesh.addBox(cx + vx, 5.4, cz + vz, 28.4, 2.4, 12, [0.98, 0.88, 0.55], 0.55);
+          buildings.push({ x: cx + vx, z: cz + vz, hx: 14.5, hz: 12.5, h: 12 });
+        }
+        // Bright Cyan Swimming Pools!
+        staticMesh.addBox(cx + 18, 0.7, cz - 18, 22, 0.6, 16, [0.88, 0.86, 0.82]);
+        staticMesh.addPlane(cx + 18, 1.05, cz - 18, 18, 12, [0.16, 0.82, 0.96], 0.45, 0.85);
+        addPalm(cx - 24, cz + 22);
+        addPalm(cx + 28, cz - 28);
+        continue;
+      }
+
+      // 6. DOWNTOWN & COASTAL SKYSCRAPER DISTRICTS
+      const isDowntown = (bx >= 2 && bx <= 4) && (bz >= 1 && bz <= 4);
       const subLayout = (bx + bz) % 2 === 0
-        ? [[-18, -16, 26, 26], [18, 16, 26, 26], [-18, 18, 22, 20]]
-        : [[-17, 0, 26, 46], [19, -15, 24, 24], [19, 17, 24, 22]];
+        ? [[-19, -18, 28, 28], [19, 18, 28, 28], [-19, 19, 24, 22]]
+        : [[-18, 0, 28, 50], [20, -16, 26, 26], [20, 18, 26, 24]];
 
       for (const [ox, oz, bw, bd] of subLayout) {
-        const isDowntown = (bx === 1 || bx === 2) && (bz === 1 || bz === 2);
-        const h = (isDowntown ? 28 : 14) + rand() * (isDowntown ? 38 : 22);
+        const h = (isDowntown ? 34 : 16) + rand() * (isDowntown ? 48 : 24);
         const col = palettes[Math.floor(rand() * palettes.length)];
         const bxPos = cx + ox;
         const bzPos = cz + oz;
+        const isGlass = col[2] > 0.55;
 
-        staticMesh.addBox(bxPos, h * 0.5 + 0.44, bzPos, bw, h, bd, col);
-        // Rooftop AC/crown detail
-        staticMesh.addBox(bxPos, h + 1.4, bzPos, bw * 0.55, 2.0, bd * 0.55, [col[0] * 0.72, col[1] * 0.72, col[2] * 0.72]);
+        // Ground-floor dark storefront podium + colored awning
+        staticMesh.addBox(bxPos, 3.2, bzPos, bw + 0.8, 5.6, bd + 0.8, [0.16, 0.18, 0.22]);
+        staticMesh.addBox(bxPos, 6.2, bzPos, bw + 2.2, 0.7, bd + 2.2, [col[0] * 0.9, col[1] * 0.85, col[2] * 0.85]);
 
-        // Glowing neon window strips on facade
-        const neonCol = rand() > 0.5 ? [0.98, 0.84, 0.44] : [0.28, 0.88, 0.86];
-        for (let wy = 6; wy < h - 3; wy += 7) {
-          staticMesh.addBox(bxPos, wy, bzPos, bw + 0.35, 1.3, bd * 0.72, neonCol, 0.65);
-          staticMesh.addBox(bxPos, wy, bzPos, bw * 0.72, 1.3, bd + 0.35, neonCol, 0.65);
+        // Main tower shaft (glossy specular if glass!)
+        staticMesh.addBox(bxPos, h * 0.5 + 3.0, bzPos, bw, h - 5, bd, col, 0, isGlass ? 0.65 : 0.12);
+
+        // Stepped Art-Deco crown + Spire / Helipad
+        const topY = h + 0.5;
+        staticMesh.addBox(bxPos, topY + 2.2, bzPos, bw * 0.62, 4.4, bd * 0.62, [col[0] * 0.78, col[1] * 0.78, col[2] * 0.78], 0, 0.2);
+        if (h > 55) {
+          // Radio antenna + red aviation beacon
+          staticMesh.addBox(bxPos, topY + 10.5, bzPos, 0.9, 13, 0.9, [0.72, 0.76, 0.82]);
+          staticMesh.addBox(bxPos, topY + 17.5, bzPos, 1.8, 1.8, 1.8, [1.0, 0.18, 0.22], 1.0);
         }
 
-        buildings.push({ x: bxPos, z: bzPos, hx: bw * 0.5 + 0.5, hz: bd * 0.5 + 0.5, h });
+        // Illuminated horizontal window floors
+        const winCol = rand() > 0.45 ? [1.0, 0.86, 0.48] : [0.28, 0.90, 0.92];
+        for (let wy = 9; wy < h - 3; wy += 6.5) {
+          staticMesh.addBox(bxPos, wy, bzPos, bw + 0.35, 1.5, bd * 0.76, winCol, 0.72, 0.4);
+          staticMesh.addBox(bxPos, wy, bzPos, bw * 0.76, 1.5, bd + 0.35, winCol, 0.72, 0.4);
+        }
+
+        // Neon rooftop trim on coastal avenues
+        if (bx === 5 || rand() > 0.72) {
+          const neon = rand() > 0.5 ? [0.98, 0.36, 0.56] : [0.18, 0.92, 0.84];
+          staticMesh.addBox(bxPos, topY + 0.6, bzPos, bw + 0.6, 1.0, bd + 0.6, neon, 0.95);
+        }
+
+        buildings.push({ x: bxPos, z: bzPos, hx: bw * 0.5 + 0.7, hz: bd * 0.5 + 0.7, h });
       }
     }
   }
 
-  // Two street stunt ramps on major boulevards
-  ramps.push({ x: 0, z: 55, w: 11, l: 20, h: 4.8, yaw: 0 });
-  ramps.push({ x: 220, z: -55, w: 11, l: 20, h: 4.8, yaw: Math.PI });
+  // Street Stunt Ramps on wide boulevards
+  ramps.push({ x: 0, z: 60, w: 12, l: 22, h: 5.2, yaw: 0 });
+  ramps.push({ x: 360, z: -60, w: 12, l: 22, h: 5.2, yaw: Math.PI });
+  ramps.push({ x: 120, z: -180, w: 12, l: 22, h: 5.0, yaw: Math.PI / 2 });
+  ramps.push({ x: -120, z: 180, w: 12, l: 22, h: 5.0, yaw: -Math.PI / 2 });
 
   for (const rm of ramps) {
-    staticMesh.addRamp(rm.x, rm.z, rm.w, rm.l, rm.h, rm.yaw, [0.96, 0.56, 0.22]);
+    staticMesh.addRamp(rm.x, rm.z, rm.w, rm.l, rm.h, rm.yaw, [0.98, 0.54, 0.18]);
   }
 
-  // Coastal palm trees along East Beach Boulevard
-  for (let z = -220; z <= 220; z += 34) {
-    palmTrees.push([243, z]);
-  }
-  for (const [px, pz] of palmTrees) {
-    staticMesh.addBox(px, 4.5, pz, 1.1, 9, 1.1, [0.48, 0.34, 0.22]);
-    staticMesh.addRotBox(px, 9.2, pz, 7.5, 0.7, 2.2, 0.3, [0.18, 0.62, 0.34]);
-    staticMesh.addRotBox(px, 9.4, pz, 7.5, 0.7, 2.2, 1.8, [0.16, 0.56, 0.3]);
-    staticMesh.addRotBox(px, 9.0, pz, 6.5, 0.7, 2.0, 1.05, [0.22, 0.68, 0.38]);
+  // Oceanfront Palm Boulevard along the East Beach!
+  for (let z = -370; z <= 370; z += 36) {
+    addPalm(386, z);
   }
 
   return {
@@ -405,50 +568,50 @@ function buildCityData() {
   };
 }
 
-// ===================== 5 GTA MISSIONS + BOSS =====================
+// ===================== 5 MISSIONS ACROSS THE EXPANDED MAP =====================
 
 const MISSIONS = [
   {
-    name: 'Vol Éclair',
-    hint: 'Approchez la voiture de sport ambre et appuyez sur E pour monter, puis filez au phare doré de la Marina !',
+    name: 'Vol Éclair à la Marina',
+    hint: 'Montez dans le coupé sport (E), admirez la ville 3D et filez jusqu’au phare doré au bout du quai de la Marina !',
     startOnFoot: true,
-    spawn: { x: -8, z: 24 },
+    spawn: { x: -12, z: 22 },
     wantedStart: 0,
     type: 'deliver',
-    targets: [{ x: 220, z: 165, r: 14, label: 'MARINA' }],
+    targets: [{ x: 360, z: 180, r: 16, label: 'MARINA' }],
   },
   {
-    name: 'Turbo Checkpoint',
-    hint: 'Enchaînez les 5 checkpoints dorés à travers le centre-ville ! Utilisez SHIFT pour le Nitro et ESPACE pour drifter.',
+    name: 'Grand Tour de Vice',
+    hint: 'Enchaînez les 5 checkpoints à travers les nouveaux quartiers (Villas, Centre-Ville, Plage & Port) ! SHIFT = Nitro, ESPACE = Drift.',
     startOnFoot: false,
-    spawn: { x: 0, z: -165 },
+    spawn: { x: 0, z: -240 },
     wantedStart: 0,
     type: 'checkpoints',
     targets: [
-      { x: 0, z: 0, r: 15 },
-      { x: 0, z: 110, r: 15 },
-      { x: 110, z: 110, r: 15 },
-      { x: 220, z: 0, r: 15 },
-      { x: 220, z: -165, r: 15 },
+      { x: -240, z: -240, r: 16 },
+      { x: 0, z: 0, r: 16 },
+      { x: 360, z: 0, r: 16 },
+      { x: 240, z: 240, r: 16 },
+      { x: -120, z: 240, r: 16 },
     ],
   },
   {
-    name: 'Le Casse du Siècle',
-    hint: 'Ramassez les 4 mallettes dorées dans la ville tout en esquivant la police (2★) !',
+    name: 'Le Casse des 4 Quartiers',
+    hint: 'Récupérez les 4 mallettes dorées dans la métropole sous poursuite policière (2★) !',
     startOnFoot: false,
-    spawn: { x: -110, z: 0 },
+    spawn: { x: -120, z: 0 },
     wantedStart: 2,
     type: 'collect',
     targets: [
-      { x: -110, z: -110, r: 13 },
-      { x: 110, z: -110, r: 13 },
-      { x: 110, z: 110, r: 13 },
-      { x: -110, z: 110, r: 13 },
+      { x: -240, z: -240, r: 15 },
+      { x: 240, z: -240, r: 15 },
+      { x: 360, z: 240, r: 15 },
+      { x: -240, z: 240, r: 15 },
     ],
   },
   {
-    name: 'Alerte Rouge (3★)',
-    hint: 'Poursuite 3★ ! Semez les intercepteurs et entrez dans l’Atelier Peinture vert (nord-ouest ou sud-est) pour effacer vos étoiles !',
+    name: 'Alerte Rouge + Hélico (3★)',
+    hint: 'Poursuite 3★ avec Hélicoptère de Police ! Rejoignez l’un des 3 Ateliers Peinture verts (radar) pour effacer vos étoiles !',
     startOnFoot: false,
     spawn: { x: 0, z: 0 },
     wantedStart: 3,
@@ -457,10 +620,10 @@ const MISSIONS = [
   },
   {
     name: 'BOSS : Le Béhémoth Blindé',
-    hint: 'BOSS : Percutez le camion blindé à pleine vitesse (SHIFT Nitro) ou tirez des impulsions EMP (CLIC GAUCHE ou X) pour détruire ses 5 blindages !',
+    hint: 'BOSS : Percutez le camion blindé au Nitro (SHIFT) ou lancez l’EMP (CLIC G / X) pour briser ses 5 blindages malgré la police !',
     startOnFoot: false,
-    spawn: { x: -110, z: 0 },
-    wantedStart: 2,
+    spawn: { x: -120, z: 0 },
+    wantedStart: 3,
     type: 'boss',
     targets: [],
   },
@@ -472,7 +635,6 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
   const hudCtx = canvas.getContext('2d');
   const frame = canvas.parentElement;
 
-  // Create dedicated WebGL canvas positioned behind the transparent 2D HUD canvas
   const glCanvas = document.createElement('canvas');
   glCanvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;z-index:1;';
   canvas.style.position = 'relative';
@@ -489,7 +651,7 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
   let program = null;
   let staticBuf = null;
   let dynBuf = null;
-  let locPos = -1, locNorm = -1, locCol = -1, locEm = -1;
+  let locPos = -1, locNorm = -1, locCol = -1, locEm = -1, locSpec = -1;
   let uMVP = null, uCamPos = null;
 
   if (webglAvailable) {
@@ -509,6 +671,7 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
       locNorm = gl.getAttribLocation(program, 'aNorm');
       locCol = gl.getAttribLocation(program, 'aCol');
       locEm = gl.getAttribLocation(program, 'aEm');
+      locSpec = gl.getAttribLocation(program, 'aSpec');
       uMVP = gl.getUniformLocation(program, 'uMVP');
       uCamPos = gl.getUniformLocation(program, 'uCamPos');
 
@@ -537,6 +700,9 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
 
   let player;
   let cars;
+  let pedestrians;
+  let clouds;
+  let chopper;
   let bossTruck;
   let crates;
   let particles;
@@ -552,6 +718,19 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
   let missionWon = false;
   let screenShake = 0;
   let timeSec = 0;
+
+  // Initialize drifting 3D sunset clouds
+  clouds = [];
+  for (let i = 0; i < 18; i++) {
+    clouds.push({
+      x: -380 + (i * 87) % 760,
+      y: 105 + (i % 4) * 16,
+      z: -360 + ((i * 131) % 720),
+      sx: 26 + (i % 3) * 14,
+      sz: 16 + (i % 2) * 10,
+      speed: 2.2 + (i % 3) * 0.9,
+    });
+  }
 
   function resizeGl() {
     const rect = frame.getBoundingClientRect();
@@ -575,7 +754,7 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
         vx: Math.cos(a) * sp,
         vy: 3 + Math.random() * 10,
         vz: Math.sin(a) * sp,
-        size: 0.55 + Math.random() * 0.8,
+        size: 0.55 + Math.random() * 0.85,
         life: 0.4 + Math.random() * 0.45,
         maxLife: 0.85,
         col,
@@ -592,76 +771,130 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
       vy: 0,
       vz: 0,
       yaw: opts.yaw || 0,
-      speed: 0,
-      w: opts.w || 3.4,
+      speed: opts.speed || 0,
+      wheelSpin: 0,
+      braking: false,
+      w: opts.w || 3.5,
       h: opts.h || 2.0,
-      l: opts.l || 6.6,
-      maxSpeed: opts.maxSpeed || 54,
-      accel: opts.accel || 48,
-      turnRate: opts.turnRate || 2.55,
-      color: opts.color || [0.96, 0.62, 0.14],
-      kind: opts.kind || 'sport', // sport | muscle | van | police | boss
+      l: opts.l || 6.8,
+      maxSpeed: opts.maxSpeed || 58,
+      accel: opts.accel || 50,
+      turnRate: opts.turnRate || 2.6,
+      color: opts.color || [0.98, 0.56, 0.14],
+      kind: opts.kind || 'sport', // sport | muscle | taxi | van | police | boss
       hp: opts.hp || 100,
       maxHp: opts.hp || 100,
       isPolice: Boolean(opts.isPolice),
       isBoss: Boolean(opts.isBoss),
-      aiDir: opts.aiDir || 0,
-      aiTimer: 0,
+      isTraffic: Boolean(opts.isTraffic),
+      aiAxis: opts.aiAxis || 'z',
+      aiSign: opts.aiSign || 1,
       hitFlash: 0,
       ramCd: 0,
     };
   }
 
+  function spawnPedestrians() {
+    const list = [];
+    const shirtCols = [
+      [0.96, 0.38, 0.48], [0.20, 0.82, 0.78], [0.98, 0.78, 0.24],
+      [0.92, 0.94, 0.98], [0.34, 0.64, 0.96], [0.32, 0.80, 0.46],
+      [0.96, 0.54, 0.24], [0.76, 0.46, 0.84],
+    ];
+    const pantCols = [[0.14, 0.18, 0.28], [0.28, 0.24, 0.20], [0.84, 0.78, 0.68], [0.18, 0.22, 0.24]];
+    const skinCols = [[0.92, 0.76, 0.62], [0.78, 0.58, 0.42], [0.54, 0.36, 0.24], [0.96, 0.82, 0.72]];
+    const hairCols = [[0.12, 0.10, 0.10], [0.36, 0.22, 0.12], [0.84, 0.68, 0.32], [0.52, 0.24, 0.16]];
+
+    // Place 38 lively pedestrians along city sidewalks & beach promenade!
+    for (let i = 0; i < 38; i++) {
+      const alongX = i % 2 === 0;
+      const road = ROAD_COORDS[i % ROAD_COORDS.length];
+      const side = (i % 4 < 2 ? 1 : -1) * (ROAD_W * 0.5 + 3.2);
+      const pos = -320 + ((i * 67) % 640);
+      const x = alongX ? pos : road + side;
+      const z = alongX ? road + side : pos;
+      list.push({
+        x,
+        y: 0.48,
+        z,
+        yaw: alongX ? (i % 3 === 0 ? Math.PI / 2 : -Math.PI / 2) : (i % 3 === 0 ? 0 : Math.PI),
+        speed: 4.2 + (i % 4) * 0.6,
+        walkPhase: i * 1.1,
+        fleeTimer: 0,
+        turnCd: 1.5 + (i % 5) * 0.8,
+        shirt: shirtCols[i % shirtCols.length],
+        pants: pantCols[i % pantCols.length],
+        skin: skinCols[i % skinCols.length],
+        hair: hairCols[i % hairCols.length],
+      });
+    }
+    // Add 4 pedestrians right near Mission 1 spawn so the city feels immediately alive!
+    const nearSpots = [[-22, 16], [17, 30], [17, -10], [-18, 42]];
+    nearSpots.forEach(([nx, nz], k) => {
+      list[k].x = nx;
+      list[k].z = nz;
+      list[k].yaw = k % 2 === 0 ? 0 : Math.PI;
+    });
+    return list;
+  }
+
   function spawnTrafficAndPolice(wantedLevel) {
     const list = [];
-    // Player's starter sports coupe
     const m = MISSIONS[missionIdx];
+
+    // Player's flagship Sunset Turbo Coupe (framed cleanly right ahead when starting on foot!)
     const startCar = makeCar({
-      x: m.startOnFoot ? m.spawn.x + 12 : m.spawn.x,
-      z: m.startOnFoot ? m.spawn.z : m.spawn.z,
-      yaw: 0,
-      color: [0.98, 0.58, 0.14], // Vice Sunset Orange-Amber Coupe
+      x: m.startOnFoot ? m.spawn.x + 6 : m.spawn.x,
+      z: m.startOnFoot ? m.spawn.z + 11 : m.spawn.z,
+      yaw: m.startOnFoot ? 0.35 : 0,
+      color: [0.98, 0.54, 0.14],
       kind: 'sport',
-      maxSpeed: 64,
-      accel: 58,
-      hp: 120,
+      maxSpeed: 68,
+      accel: 62,
+      hp: 130,
     });
     list.push(startCar);
 
-    // Ambient parked & cruising vehicles around the city
-    const presets = [
-      { x: 0, z: -110, yaw: Math.PI / 2, color: [0.16, 0.84, 0.74], kind: 'sport', maxSpeed: 66 },
-      { x: 110, z: 0, yaw: 0, color: [0.95, 0.34, 0.48], kind: 'muscle', maxSpeed: 60 },
-      { x: -110, z: 110, yaw: Math.PI, color: [0.28, 0.68, 0.96], kind: 'sport', maxSpeed: 64 },
-      { x: 220, z: 50, yaw: 0, color: [0.96, 0.84, 0.28], kind: 'muscle', maxSpeed: 58 },
-      { x: -220, z: -55, yaw: 0, color: [0.85, 0.88, 0.92], kind: 'van', w: 3.8, h: 2.7, l: 7.4, maxSpeed: 48, hp: 150 },
-      { x: 110, z: -220, yaw: -Math.PI / 2, color: [0.32, 0.86, 0.52], kind: 'sport', maxSpeed: 64 },
+    // 12 Active Cruising Civilian Traffic Vehicles (taxis, sports cars, muscle cars, vans!)
+    const trafficSpecs = [
+      { x: 6, z: -160, yaw: 0, axis: 'z', sign: 1, col: [0.98, 0.82, 0.14], kind: 'taxi' },
+      { x: -6, z: 160, yaw: Math.PI, axis: 'z', sign: -1, col: [0.16, 0.84, 0.76], kind: 'sport' },
+      { x: 126, z: -80, yaw: 0, axis: 'z', sign: 1, col: [0.94, 0.32, 0.46], kind: 'muscle' },
+      { x: -126, z: 90, yaw: Math.PI, axis: 'z', sign: -1, col: [0.28, 0.66, 0.96], kind: 'sport' },
+      { x: 246, z: -220, yaw: 0, axis: 'z', sign: 1, col: [0.96, 0.96, 0.98], kind: 'van', w: 3.9, h: 2.7, l: 7.4 },
+      { x: 354, z: 120, yaw: Math.PI, axis: 'z', sign: -1, col: [0.98, 0.82, 0.14], kind: 'taxi' },
+      { x: -180, z: 6, yaw: Math.PI / 2, axis: 'x', sign: 1, col: [0.28, 0.84, 0.52], kind: 'sport' },
+      { x: 180, z: -6, yaw: -Math.PI / 2, axis: 'x', sign: -1, col: [0.92, 0.44, 0.24], kind: 'muscle' },
+      { x: -80, z: -114, yaw: Math.PI / 2, axis: 'x', sign: 1, col: [0.84, 0.88, 0.92], kind: 'van', w: 3.9, h: 2.7, l: 7.4 },
+      { x: 90, z: 126, yaw: -Math.PI / 2, axis: 'x', sign: -1, col: [0.98, 0.82, 0.14], kind: 'taxi' },
+      { x: -246, z: -60, yaw: Math.PI, axis: 'z', sign: -1, col: [0.64, 0.48, 0.88], kind: 'sport' },
+      { x: 60, z: 246, yaw: Math.PI / 2, axis: 'x', sign: 1, col: [0.24, 0.78, 0.90], kind: 'muscle' },
     ];
-    for (const p of presets) {
-      list.push(makeCar({ ...p, aiDir: p.yaw }));
+    for (const ts of trafficSpecs) {
+      list.push(makeCar({
+        x: ts.x, z: ts.z, yaw: ts.yaw,
+        color: ts.col, kind: ts.kind,
+        w: ts.w || 3.5, h: ts.h || 2.0, l: ts.l || 6.8,
+        isTraffic: true, aiAxis: ts.axis, aiSign: ts.sign,
+        maxSpeed: ts.kind === 'sport' ? 66 : ts.kind === 'van' ? 50 : 60,
+        speed: 22,
+      }));
     }
 
-    // Spawn police interceptors based on wanted level
+    // Police Interceptors patrolling & chasing
     const copSpots = [
-      { x: 110, z: -110 },
-      { x: -110, z: -110 },
-      { x: 110, z: 110 },
-      { x: -110, z: 110 },
-      { x: 220, z: -110 },
+      { x: 120, z: -120 }, { x: -120, z: -120 },
+      { x: 120, z: 120 }, { x: -120, z: 120 },
+      { x: 240, z: -120 }, { x: -240, z: 120 },
     ];
-    const copCount = Math.max(2, wantedLevel + 1);
+    const copCount = Math.max(3, wantedLevel + 2);
     for (let i = 0; i < copCount; i++) {
       const sp = copSpots[i % copSpots.length];
       list.push(makeCar({
-        x: sp.x + (i * 9),
-        z: sp.z,
-        yaw: 0,
-        color: [0.12, 0.14, 0.19],
-        kind: 'police',
-        isPolice: true,
-        maxSpeed: 52,
-        accel: 46,
-        hp: 100,
+        x: sp.x + i * 8, z: sp.z, yaw: 0,
+        color: [0.11, 0.13, 0.18],
+        kind: 'police', isPolice: true,
+        maxSpeed: 56, accel: 48, hp: 100,
       }));
     }
 
@@ -674,37 +907,25 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
 
     const { list, startCar } = spawnTrafficAndPolice(m.wantedStart);
     cars = list;
+    pedestrians = spawnPedestrians();
 
     player = {
-      x: m.spawn.x,
-      y: 0,
-      z: m.spawn.z,
-      vy: 0,
-      yaw: 0,
-      hp: 100,
-      maxHp: 100,
-      boost: 100,
+      x: m.spawn.x, y: 0, z: m.spawn.z, vy: 0, yaw: 0,
+      hp: 100, maxHp: 100, boost: 100,
       car: m.startOnFoot ? null : startCar,
-      walkPhase: 0,
-      grounded: true,
+      walkPhase: 0, grounded: true,
     };
 
-    // Boss Armored Behemoth Truck on Mission 5
+    chopper = { x: m.spawn.x + 18, y: 19, z: m.spawn.z + 28, yaw: 0, rotor: 0 };
+
     bossTruck = null;
     if (m.type === 'boss') {
       bossTruck = makeCar({
-        x: 110,
-        z: 0,
-        yaw: 0,
-        w: 5.4,
-        h: 3.9,
-        l: 12.2,
-        color: [0.22, 0.12, 0.16],
-        kind: 'boss',
-        isBoss: true,
-        maxSpeed: 36,
-        accel: 32,
-        hp: 5, // 5 armor bars!
+        x: 120, z: 0, yaw: 0,
+        w: 5.6, h: 4.0, l: 12.6,
+        color: [0.22, 0.11, 0.16],
+        kind: 'boss', isBoss: true,
+        maxSpeed: 38, accel: 34, hp: 5,
       });
       cars.push(bossTruck);
     }
@@ -719,18 +940,12 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
     particles = [];
     shockwaves = [];
 
-    // Destructible street crates
-    crates = [];
-    const crateSpots = [
-      [-155, 135], [-165, 135], [-175, 135],
-      [15, 25], [15, 32], [-15, -40],
-      [205, 80], [205, 88], [100, 120],
-    ];
-    for (const [cx, cz] of crateSpots) {
-      crates.push({ x: cx, z: cz, alive: true });
-    }
+    crates = [
+      [-285, 255], [-295, 255], [-305, 255],
+      [16, 26], [16, 33], [-16, -42],
+      [345, 95], [345, 104], [108, 128], [-115, -130],
+    ].map(([cx, cz]) => ({ x: cx, z: cz, alive: true }));
 
-    // Snap camera behind player immediately
     const px = player.car ? player.car.x : player.x;
     const pz = player.car ? player.car.z : player.z;
     camPos = { x: px, y: 12, z: pz - 20 };
@@ -744,7 +959,6 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
   }
 
   function syncHud() {
-    const m = MISSIONS[missionIdx];
     const stars = wanted > 0 ? '★'.repeat(wanted) + '☆'.repeat(5 - wanted) : 'Calme';
     const items = [
       { label: 'Mission', value: `${missionIdx + 1}/${MISSIONS.length}` },
@@ -768,7 +982,7 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
     if (nextStars > wanted) {
       wanted = nextStars;
       sound.tone(540, { type: 'sawtooth', duration: 0.16, gain: 0.14, freqEnd: 760 });
-      showBanner(`INDICE DE RECHERCHE : ${'★'.repeat(wanted)}`, 1.8);
+      showBanner(wanted >= 3 ? `ALERTE ${'★'.repeat(wanted)} — HÉLICOPTÈRE DÉPLOYÉ !` : `INDICE DE RECHERCHE : ${'★'.repeat(wanted)}`, 2.0);
       syncHud();
     }
   }
@@ -776,10 +990,9 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
   function toggleEnterExitCar() {
     if (missionWon) return;
     if (player.car) {
-      // Exit vehicle to left side
       const c = player.car;
-      const sideX = Math.cos(c.yaw) * (c.w * 0.85 + 1.4);
-      const sideZ = -Math.sin(c.yaw) * (c.w * 0.85 + 1.4);
+      const sideX = Math.cos(c.yaw) * (c.w * 0.85 + 1.5);
+      const sideZ = -Math.sin(c.yaw) * (c.w * 0.85 + 1.5);
       player.x = c.x - sideX;
       player.z = c.z - sideZ;
       player.y = 0;
@@ -789,22 +1002,16 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
       sound.click();
       syncHud();
     } else {
-      // Find closest drivable non-boss car
       let best = null;
-      let bestD = 9.5;
+      let bestD = 10.5;
       for (const c of cars) {
         if (c.isBoss) continue;
         const d = Math.hypot(c.x - player.x, c.z - player.z);
-        if (d < bestD) {
-          bestD = d;
-          best = c;
-        }
+        if (d < bestD) { bestD = d; best = c; }
       }
       if (best) {
-        if (best.isPolice) {
-          best.isPolice = false;
-          addWanted(120);
-        }
+        if (best.isPolice) { best.isPolice = false; addWanted(120); }
+        if (best.isTraffic) { best.isTraffic = false; addWanted(65); }
         player.car = best;
         sound.tone(180, { type: 'sawtooth', duration: 0.16, gain: 0.16, freqEnd: 340 });
         showBanner('VÉHICULE RÉQUISITIONNÉ !', 1.4);
@@ -815,19 +1022,26 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
 
   function triggerEmpPulse() {
     if (missionWon || empCd > 0) return;
-    empCd = 1.65;
+    empCd = 1.6;
     const ox = player.car ? player.car.x : player.x;
     const oy = (player.car ? player.car.y : player.y) + 1.5;
     const oz = player.car ? player.car.z : player.z;
 
-    shockwaves.push({ x: ox, y: oy, z: oz, r: 2, maxR: 28, life: 0.4, maxLife: 0.4 });
+    shockwaves.push({ x: ox, y: oy, z: oz, r: 2, maxR: 30, life: 0.4, maxLife: 0.4 });
     sound.syncBurst();
     screenShake = 0.2;
-    spawnParticles(ox, oy, oz, [0.22, 0.82, 0.98], 18, 18);
+    spawnParticles(ox, oy, oz, [0.22, 0.84, 0.98], 20, 18);
 
-    // Damage crates, stun/push cops, damage Boss Truck!
+    // Scare nearby pedestrians
+    for (const p of pedestrians) {
+      if (Math.hypot(p.x - ox, p.z - oz) < 42) {
+        p.fleeTimer = 3.5;
+        p.yaw = Math.atan2(p.x - ox, p.z - oz);
+      }
+    }
+
     for (const cr of crates) {
-      if (cr.alive && Math.hypot(cr.x - ox, cr.z - oz) < 28) {
+      if (cr.alive && Math.hypot(cr.x - ox, cr.z - oz) < 30) {
         cr.alive = false;
         cash += 150;
         spawnParticles(cr.x, 1.5, cr.z, [0.95, 0.72, 0.25], 12, 12);
@@ -836,13 +1050,13 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
     for (const c of cars) {
       if (c === player.car) continue;
       const d = Math.hypot(c.x - ox, c.z - oz);
-      if (d < 28) {
+      if (d < 30) {
         const ang = Math.atan2(c.x - ox, c.z - oz);
         if (c.isBoss && c.hp > 0) {
           damageBoss(1, 'IMPACT EMP !');
         } else {
-          c.vx += Math.sin(ang) * 32;
-          c.vz += Math.cos(ang) * 32;
+          c.vx += Math.sin(ang) * 34;
+          c.vz += Math.cos(ang) * 34;
           c.hitFlash = 0.35;
           if (c.isPolice) addWanted(45);
         }
@@ -864,7 +1078,7 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
     syncHud();
     if (bossTruck.hp <= 0) {
       spawnParticles(bossTruck.x, 3, bossTruck.z, [0.98, 0.32, 0.38], 46, 28);
-      completeMission('Le Béhémoth Blindé est neutralisé ! Vous régnez sur Vice Horizon 3D !');
+      completeMission('Le Béhémoth Blindé est neutralisé ! Vous régnez sur toute la métropole Vice Horizon !');
     }
   }
 
@@ -902,8 +1116,7 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
   }
 
   function resolveBuildingCollision(entity, radius) {
-    // Keep inside world limits
-    entity.x = Math.max(WORLD_MIN, Math.min(BEACH_X + 16, entity.x));
+    entity.x = Math.max(WORLD_MIN, Math.min(BEACH_X + 56, entity.x));
     entity.z = Math.max(WORLD_MIN, Math.min(WORLD_MAX, entity.z));
     let hit = false;
     for (const b of city.buildings) {
@@ -949,6 +1162,12 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
     if (bannerTimer > 0) bannerTimer = Math.max(0, bannerTimer - dt);
     if (screenShake > 0) screenShake = Math.max(0, screenShake - dt);
 
+    // Drift sunset clouds across sky
+    for (const cl of clouds) {
+      cl.x += cl.speed * dt;
+      if (cl.x > 460) cl.x = -460;
+    }
+
     const up = keys['KeyW'] || keys['KeyZ'] || keys['ArrowUp'];
     const down = keys['KeyS'] || keys['ArrowDown'];
     const left = keys['KeyA'] || keys['KeyQ'] || keys['ArrowLeft'];
@@ -962,39 +1181,37 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
       const throttle = (up ? 1 : 0) - (down ? 1 : 0);
       const steer = (left ? 1 : 0) - (right ? 1 : 0);
       const boosting = shift && player.boost > 2 && throttle > 0;
+      c.braking = down || space;
 
       if (boosting) {
         player.boost = Math.max(0, player.boost - 34 * dt);
-        if (Math.random() < 0.7) {
+        if (Math.random() < 0.75) {
           const bx = c.x - Math.sin(c.yaw) * (c.l * 0.52);
           const bz = c.z - Math.cos(c.yaw) * (c.l * 0.52);
-          spawnParticles(bx, c.y + 0.8, bz, [0.22, 0.78, 0.98], 1, 5);
+          spawnParticles(bx, c.y + 0.85, bz, [0.22, 0.80, 1.0], 1, 5);
         }
       } else {
         player.boost = Math.min(100, player.boost + 14 * dt);
       }
 
-      const maxSpd = c.maxSpeed * (boosting ? 1.42 : 1);
+      const maxSpd = c.maxSpeed * (boosting ? 1.44 : 1);
       const acc = c.accel * (boosting ? 1.75 : 1);
 
-      if (throttle !== 0) {
-        c.speed += throttle * acc * dt;
-      } else {
-        c.speed *= Math.pow(0.24, dt);
-      }
+      if (throttle !== 0) c.speed += throttle * acc * dt;
+      else c.speed *= Math.pow(0.24, dt);
+
       if (space) {
-        // Handbrake drift
         c.speed *= Math.pow(0.45, dt);
         if (Math.abs(c.speed) > 16 && Math.random() < 0.65) {
-          spawnParticles(c.x, c.y + 0.3, c.z, [0.82, 0.84, 0.88], 1, 4);
+          spawnParticles(c.x, c.y + 0.3, c.z, [0.84, 0.86, 0.90], 1, 4);
         }
       }
       c.speed = Math.max(-maxSpd * 0.45, Math.min(maxSpd, c.speed));
+      c.wheelSpin += c.speed * dt * 1.4;
 
       const turnFactor = Math.min(1, Math.abs(c.speed) / 14) * (c.speed >= 0 ? 1 : -1);
       c.yaw += steer * c.turnRate * (space ? 1.45 : 1) * turnFactor * dt;
 
-      // Arcade drift blend between facing velocity and actual velocity
       const fx = Math.sin(c.yaw) * c.speed;
       const fz = Math.cos(c.yaw) * c.speed;
       const grip = space ? 2.6 : 7.8;
@@ -1006,21 +1223,17 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
       c.z += c.vz * dt;
       const newGround = getGroundHeight(c.x, c.z);
 
-      // Launch off stunt ramps!
       if (c.y <= prevGround + 0.25 && newGround < prevGround - 0.3 && Math.hypot(c.vx, c.vz) > 22) {
-        c.vy = Math.min(24, Math.hypot(c.vx, c.vz) * 0.38);
+        c.vy = Math.min(25, Math.hypot(c.vx, c.vz) * 0.4);
         sound.tone(280, { type: 'triangle', duration: 0.22, gain: 0.16, freqEnd: 620 });
-        showBanner('SAUT ACROBATIQUE ! +$200', 1.4);
-        cash += 200;
+        showBanner('SAUT ACROBATIQUE ! +$250', 1.4);
+        cash += 250;
         syncHud();
       }
 
       c.vy -= 38 * dt;
       c.y += c.vy * dt;
-      if (c.y < newGround) {
-        c.y = newGround;
-        c.vy = 0;
-      }
+      if (c.y < newGround) { c.y = newGround; c.vy = 0; }
 
       if (resolveBuildingCollision(c, 2.4) && Math.hypot(c.vx, c.vz) > 20) {
         sound.noise({ duration: 0.1, gain: 0.15, filterFreq: 420 });
@@ -1032,77 +1245,144 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
       player.z = c.z;
       player.yaw = c.yaw;
     } else {
-      // On-foot third-person controls
       const turn = (left ? 1 : 0) - (right ? 1 : 0);
       const move = (up ? 1 : 0) - (down ? 1 : 0);
-      player.yaw += turn * 2.9 * dt;
-      const spd = shift ? 24 : 14;
+      player.yaw += turn * 3.0 * dt;
+      const spd = shift ? 25 : 14.5;
       if (move !== 0) {
         player.x += Math.sin(player.yaw) * move * spd * dt;
         player.z += Math.cos(player.yaw) * move * spd * dt;
-        player.walkPhase += dt * (shift ? 14 : 9);
+        player.walkPhase += dt * (shift ? 15 : 9.5);
       }
       const gH = getGroundHeight(player.x, player.z);
       if (space && player.grounded) {
-        player.vy = 13.5;
+        player.vy = 14;
         player.grounded = false;
         sound.tone(320, { type: 'sine', duration: 0.12, gain: 0.12, freqEnd: 520 });
       }
       player.vy -= 34 * dt;
       player.y += player.vy * dt;
-      if (player.y <= gH) {
-        player.y = gH;
-        player.vy = 0;
-        player.grounded = true;
-      }
+      if (player.y <= gH) { player.y = gH; player.vy = 0; player.grounded = true; }
       resolveBuildingCollision(player, 1.0);
     }
 
-    // === AI TRAFFIC, POLICE & BOSS TRUCK ===
     const px = player.car ? player.car.x : player.x;
     const pz = player.car ? player.car.z : player.z;
+    const playerSpeed = player.car ? Math.hypot(player.car.vx, player.car.vz) : 0;
 
+    // === LIVING 3D PEDESTRIANS ===
+    for (const p of pedestrians) {
+      const dx = p.x - px;
+      const dz = p.z - pz;
+      const distP = Math.hypot(dx, dz) || 1;
+
+      // Pedestrians react & sprint away from speeding vehicles!
+      if (player.car && playerSpeed > 14 && distP < 18) {
+        p.fleeTimer = 2.6;
+        p.yaw = Math.atan2(dx, dz);
+      }
+
+      if (p.fleeTimer > 0) {
+        p.fleeTimer -= dt;
+        const fleeSpd = 12.5;
+        p.x += Math.sin(p.yaw) * fleeSpd * dt;
+        p.z += Math.cos(p.yaw) * fleeSpd * dt;
+        p.walkPhase += dt * 15;
+      } else {
+        p.turnCd -= dt;
+        if (p.turnCd <= 0) {
+          p.turnCd = 4 + Math.random() * 6;
+          // Turn 90 degrees cleanly at corners
+          p.yaw += (Math.random() > 0.5 ? 1 : -1) * (Math.PI / 2);
+        }
+        p.x += Math.sin(p.yaw) * p.speed * dt;
+        p.z += Math.cos(p.yaw) * p.speed * dt;
+        p.walkPhase += dt * 7.5;
+      }
+
+      if (resolveBuildingCollision(p, 0.8)) {
+        p.yaw += Math.PI * 0.5;
+      }
+
+      // Playful dodge/nudge if car bumps pedestrian
+      if (player.car && distP < 3.4) {
+        p.x += (dx / distP) * 4.5;
+        p.z += (dz / distP) * 4.5;
+        p.fleeTimer = 3.5;
+        p.yaw = Math.atan2(dx, dz);
+        addWanted(45);
+        sound.tone(420, { type: 'triangle', duration: 0.12, gain: 0.12, freqEnd: 260 });
+      }
+    }
+
+    // === 3D POLICE HELICOPTER (Active at 3★+) ===
+    if (wanted >= 3) {
+      chopper.rotor += dt * 26;
+      const orbitA = timeSec * 0.75;
+      const aheadX = px + Math.sin(player.yaw) * 24;
+      const aheadZ = pz + Math.cos(player.yaw) * 24;
+      const targetHx = aheadX + Math.cos(orbitA) * 16;
+      const targetHz = aheadZ + Math.sin(orbitA) * 16;
+      chopper.x += (targetHx - chopper.x) * Math.min(1, 2.8 * dt);
+      chopper.z += (targetHz - chopper.z) * Math.min(1, 2.8 * dt);
+      chopper.yaw = Math.atan2(px - chopper.x, pz - chopper.z);
+    }
+
+    // === AI TRAFFIC, POLICE & BOSS TRUCK ===
     for (const c of cars) {
       if (c.hitFlash > 0) c.hitFlash = Math.max(0, c.hitFlash - dt);
       if (c.ramCd > 0) c.ramCd = Math.max(0, c.ramCd - dt);
       if (c === player.car) continue;
 
       if (c.isBoss && c.hp > 0) {
-        // Boss Truck patrols main ring boulevard + accelerates as HP drops
-        const loopR = 110;
-        const ang = timeSec * (0.32 + (5 - c.hp) * 0.06);
+        const loopR = 140;
+        const ang = timeSec * (0.28 + (5 - c.hp) * 0.055);
         const tx = Math.cos(ang) * loopR;
         const tz = Math.sin(ang) * loopR;
-        const dx = tx - c.x;
-        const dz = tz - c.z;
-        const desiredYaw = Math.atan2(dx, dz);
+        const desiredYaw = Math.atan2(tx - c.x, tz - c.z);
         let diff = desiredYaw - c.yaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
         c.yaw += Math.max(-2.2 * dt, Math.min(2.2 * dt, diff));
-        const spd = 28 + (5 - c.hp) * 4;
+        const spd = 29 + (5 - c.hp) * 4;
         c.vx = Math.sin(c.yaw) * spd;
         c.vz = Math.cos(c.yaw) * spd;
         c.x += c.vx * dt;
         c.z += c.vz * dt;
+        c.wheelSpin += spd * dt;
         resolveBuildingCollision(c, 3.6);
       } else if (c.isPolice && wanted > 0) {
-        // Active Police pursuit!
-        const dx = px - c.x;
-        const dz = pz - c.z;
-        const desiredYaw = Math.atan2(dx, dz);
+        const desiredYaw = Math.atan2(px - c.x, pz - c.z);
         let diff = desiredYaw - c.yaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        c.yaw += Math.max(-2.8 * dt, Math.min(2.8 * dt, diff));
-        const chaseSpd = Math.min(c.maxSpeed, 34 + wanted * 4.5);
+        c.yaw += Math.max(-2.9 * dt, Math.min(2.9 * dt, diff));
+        const chaseSpd = Math.min(c.maxSpeed, 35 + wanted * 4.5);
         c.vx += (Math.sin(c.yaw) * chaseSpd - c.vx) * Math.min(1, 3.5 * dt);
         c.vz += (Math.cos(c.yaw) * chaseSpd - c.vz) * Math.min(1, 3.5 * dt);
         c.x += c.vx * dt;
         c.z += c.vz * dt;
+        c.wheelSpin += chaseSpd * dt;
         resolveBuildingCollision(c, 2.3);
+      } else if (c.isTraffic) {
+        // Active cruising traffic gliding cleanly along city avenues!
+        const cruise = 22;
+        const fx = Math.sin(c.yaw) * cruise;
+        const fz = Math.cos(c.yaw) * cruise;
+        c.vx += (fx - c.vx) * Math.min(1, 3.0 * dt);
+        c.vz += (fz - c.vz) * Math.min(1, 3.0 * dt);
+        c.x += c.vx * dt;
+        c.z += c.vz * dt;
+        c.wheelSpin += cruise * dt;
+        if (Math.abs(c.x) > 375 || Math.abs(c.z) > 375) {
+          c.yaw += Math.PI;
+          c.x = Math.max(-372, Math.min(372, c.x));
+          c.z = Math.max(-372, Math.min(372, c.z));
+        }
+        if (resolveBuildingCollision(c, 2.3)) {
+          c.yaw += Math.PI * 0.5;
+        }
       } else {
-        // Gentle parked/ambient drag
         c.vx *= Math.pow(0.08, dt);
         c.vz *= Math.pow(0.08, dt);
         c.x += c.vx * dt;
@@ -1110,13 +1390,13 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
         resolveBuildingCollision(c, 2.2);
       }
 
-      // Vehicle-to-vehicle collision with Player's car!
+      // Vehicle collision with player's car
       if (player.car) {
         const pc = player.car;
         const dx = c.x - pc.x;
         const dz = c.z - pc.z;
         const dist = Math.hypot(dx, dz) || 0.01;
-        const minDist = (c.isBoss ? 5.6 : 3.9);
+        const minDist = c.isBoss ? 5.8 : 4.0;
         if (dist < minDist) {
           const nx = dx / dist;
           const nz = dz / dist;
@@ -1137,14 +1417,13 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
             c.hitFlash = 0.2;
             sound.noise({ duration: 0.09, gain: 0.14, filterFreq: 520 });
             spawnParticles((pc.x + c.x) * 0.5, 1.4, (pc.z + c.z) * 0.5, [0.98, 0.8, 0.3], 8, 12);
-            if (c.isPolice) addWanted(35);
-            else addWanted(25);
+            addWanted(c.isPolice ? 35 : 22);
           }
         }
       }
     }
 
-    // Crates smash
+    // Crates
     for (const cr of crates) {
       if (!cr.alive) continue;
       if (Math.hypot(cr.x - px, cr.z - pz) < 3.6) {
@@ -1157,7 +1436,7 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
       }
     }
 
-    // Pay'n'Spray / Paint Garages: clear wanted level & repair!
+    // Paint Garages (clear wanted + repaint + repair!)
     for (const g of city.garages) {
       if (Math.hypot(px - g.x, pz - g.z) < g.r) {
         if (wanted > 0) {
@@ -1165,27 +1444,26 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
           wantedHeat = 0;
           if (player.car) {
             player.car.hp = player.car.maxHp;
-            // Repaint car to sleek fresh turquoise/gold!
-            player.car.color = [0.16, 0.84, 0.74];
+            player.car.color = [0.16, 0.86, 0.76];
           }
           sound.win();
           showBanner('PEINTURE NEUVE ! INDICE DE RECHERCHE EFFACÉ !', 2.4);
           syncHud();
           if (MISSIONS[missionIdx].type === 'escape' && !missionWon) {
-            completeMission('Police semée grâce à l’Atelier Peinture !');
+            completeMission('Police et hélicoptère semés grâce à l’Atelier Peinture !');
           }
         }
       }
     }
 
-    // === MISSION OBJECTIVES ===
+    // Mission objectives
     const m = MISSIONS[missionIdx];
     if (!missionWon) {
       if (m.type === 'deliver') {
         const t = missionTargets[0];
         if (player.car && Math.hypot(px - t.x, pz - t.z) < t.r) {
           t.done = true;
-          completeMission('Voiture livrée à la Marina en un temps record !');
+          completeMission('Coupé sport livré sur le quai de la Marina !');
         }
       } else if (m.type === 'checkpoints') {
         const t = missionTargets[checkpointIdx];
@@ -1196,7 +1474,7 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
           sound.bloom(checkpointIdx + 1);
           spawnParticles(t.x, 2, t.z, [0.98, 0.82, 0.24], 20, 16);
           if (checkpointIdx >= missionTargets.length) {
-            completeMission('Tous les checkpoints franchis à pleine allure !');
+            completeMission('Grand Tour de Vice bouclé à toute vitesse !');
           } else {
             showBanner(`CHECKPOINT ${checkpointIdx}/${missionTargets.length} !`, 1.4);
             syncHud();
@@ -1217,17 +1495,14 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
           if (t.done) collected++;
         }
         if (collected >= missionTargets.length) {
-          completeMission('Toutes les mallettes du casse sont dans le coffre !');
+          completeMission('Les 4 mallettes des quartiers sont sécurisées !');
         }
       }
     }
 
-    // Particles & shockwaves
     for (let i = particles.length - 1; i >= 0; i--) {
       const p = particles[i];
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.z += p.vz * dt;
+      p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
       p.vy -= 26 * dt;
       if (p.y < 0.2) { p.y = 0.2; p.vy *= -0.3; }
       p.life -= dt;
@@ -1238,43 +1513,40 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
       if (shockwaves[i].life <= 0) shockwaves.splice(i, 1);
     }
 
-    // === SMOOTH 3D CHASE CAMERA ===
+    // === 3D CAMERA ===
     const targetX = player.car ? player.car.x : player.x;
     const targetY = player.car ? player.car.y : player.y;
     const targetZ = player.car ? player.car.z : player.z;
     const yaw = player.car ? player.car.yaw : player.yaw;
-    const spdRatio = player.car ? Math.min(1, Math.abs(player.car.speed) / 60) : 0;
+    const spdRatio = player.car ? Math.min(1, Math.abs(player.car.speed) / 62) : 0;
 
     let desiredCamX, desiredCamY, desiredCamZ, lookX, lookY, lookZ;
     if (camMode === 0) {
-      // Classic 3D GTA chase camera
-      const dist = (player.car ? 16.5 : 10.5) + spdRatio * 4.5;
-      const height = (player.car ? 7.2 : 5.2) + spdRatio * 1.4;
+      const dist = (player.car ? 16.5 : 10.2) + spdRatio * 4.8;
+      const height = (player.car ? 7.0 : 4.8) + spdRatio * 1.4;
       desiredCamX = targetX - Math.sin(yaw) * dist;
       desiredCamY = targetY + height;
       desiredCamZ = targetZ - Math.cos(yaw) * dist;
-      lookX = targetX + Math.sin(yaw) * 10;
-      lookY = targetY + 2.2;
-      lookZ = targetZ + Math.cos(yaw) * 10;
+      lookX = targetX + Math.sin(yaw) * 12;
+      lookY = targetY + 2.4;
+      lookZ = targetZ + Math.cos(yaw) * 12;
     } else if (camMode === 1) {
-      // High cinematic helicopter angle
-      desiredCamX = targetX - Math.sin(yaw) * 24;
-      desiredCamY = targetY + 34;
-      desiredCamZ = targetZ - Math.cos(yaw) * 24;
+      desiredCamX = targetX - Math.sin(yaw) * 26;
+      desiredCamY = targetY + 38;
+      desiredCamZ = targetZ - Math.cos(yaw) * 26;
       lookX = targetX + Math.sin(yaw) * 6;
       lookY = targetY + 1;
       lookZ = targetZ + Math.cos(yaw) * 6;
     } else {
-      // Low hood / action camera
-      desiredCamX = targetX + Math.sin(yaw) * 1.2;
-      desiredCamY = targetY + (player.car ? 2.8 : 2.3);
-      desiredCamZ = targetZ + Math.cos(yaw) * 1.2;
-      lookX = targetX + Math.sin(yaw) * 32;
-      lookY = targetY + 1.8;
-      lookZ = targetZ + Math.cos(yaw) * 32;
+      desiredCamX = targetX + Math.sin(yaw) * 1.4;
+      desiredCamY = targetY + (player.car ? 2.75 : 2.35);
+      desiredCamZ = targetZ + Math.cos(yaw) * 1.4;
+      lookX = targetX + Math.sin(yaw) * 36;
+      lookY = targetY + 1.9;
+      lookZ = targetZ + Math.cos(yaw) * 36;
     }
 
-    const camLerp = camMode === 2 ? 1 : Math.min(1, 7.5 * dt);
+    const camLerp = camMode === 2 ? 1 : Math.min(1, 7.8 * dt);
     camPos.x += (desiredCamX - camPos.x) * camLerp;
     camPos.y += (desiredCamY - camPos.y) * camLerp;
     camPos.z += (desiredCamZ - camPos.z) * camLerp;
@@ -1283,89 +1555,151 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
     camLook.z += (lookZ - camLook.z) * Math.min(1, 10 * dt);
   }
 
-  // ===================== 3D DYNAMIC MESH ASSEMBLY =====================
+  // ===================== DETAILED 3D DYNAMIC MODELS =====================
 
   function addCarToMesh(c) {
-    const col = c.hitFlash > 0 ? [1, 0.95, 0.8] : c.color;
+    const col = c.hitFlash > 0 ? [1, 0.95, 0.82] : c.color;
     const baseY = c.y;
-    const s = Math.sin(c.yaw);
-    const cs = Math.cos(c.yaw);
+    const s = Math.sin(c.yaw), cs = Math.cos(c.yaw);
     const at = (lx, ly, lz) => [c.x + lx * cs + lz * s, baseY + ly, c.z - lx * s + lz * cs];
 
+    // Ground contact shadow underneath every car!
+    dynMesh.addRotPlane(c.x, 0.06, c.z, c.w + 0.9, c.l + 0.9, c.yaw, [0.04, 0.05, 0.07], 0, 0);
+
     if (c.isBoss) {
-      // Armored 6-wheel Behemoth Boss Truck!
-      dynMesh.addRotBox(c.x, baseY + 1.8, c.z, c.w, 2.2, c.l, c.yaw, col);
-      const cab = at(0, 3.6, 2.8);
-      dynMesh.addRotBox(cab[0], cab[1], cab[2], c.w * 0.88, 2.1, 4.4, c.yaw, [0.3, 0.14, 0.18]);
-      // Glowing crimson armor cores on roof
-      const core = at(0, 4.9, -1.8);
-      dynMesh.addRotBox(core[0], core[1], core[2], 2.8, 1.0, 5.2, c.yaw, [0.98, 0.28, 0.36], 0.85);
-      // 6 Heavy wheels
-      for (const wz of [-4.2, 0, 4.2]) {
+      dynMesh.addRotBox(c.x, baseY + 1.85, c.z, c.w, 2.3, c.l, c.yaw, col, 0, 0.35);
+      const cab = at(0, 3.7, 3.0);
+      dynMesh.addRotBox(cab[0], cab[1], cab[2], c.w * 0.88, 2.2, 4.6, c.yaw, [0.3, 0.14, 0.18], 0, 0.4);
+      const wind = at(0, 4.0, 5.25);
+      dynMesh.addRotBox(wind[0], wind[1], wind[2], c.w * 0.78, 1.1, 0.3, c.yaw, [0.14, 0.26, 0.34], 0.1, 0.9);
+      const core = at(0, 5.0, -1.8);
+      dynMesh.addRotBox(core[0], core[1], core[2], 2.9, 1.0, 5.4, c.yaw, [0.98, 0.26, 0.36], 0.9, 0.5);
+      for (const wz of [-4.4, 0, 4.4]) {
         for (const wx of [-c.w * 0.5, c.w * 0.5]) {
           const wp = at(wx, 0.95, wz);
-          dynMesh.addRotBox(wp[0], wp[1], wp[2], 0.9, 1.8, 1.8, c.yaw, [0.09, 0.1, 0.12]);
+          dynMesh.addRotBox(wp[0], wp[1], wp[2], 0.95, 1.85, 1.85, c.yaw, [0.08, 0.09, 0.11]);
+          const rim = at(wx * 1.04, 0.95, wz);
+          dynMesh.addRotBox(rim[0], rim[1], rim[2], 0.2, 0.85, 0.85, c.yaw, [0.76, 0.78, 0.82], 0, 0.8);
         }
       }
       return;
     }
 
-    // Chassis lower body
-    dynMesh.addRotBox(c.x, baseY + 0.95, c.z, c.w, 1.05, c.l, c.yaw, col);
-    // Cabin / greenhouse
-    const cab = at(0, 1.85, -0.35);
-    const cabCol = c.isPolice ? [0.94, 0.96, 0.98] : [0.14, 0.2, 0.26];
-    dynMesh.addRotBox(cab[0], cab[1], cab[2], c.w * 0.82, 0.95, c.l * 0.5, c.yaw, cabCol);
+    // Lower glossy body + sculpted hood + rear bumper
+    dynMesh.addRotBox(c.x, baseY + 0.92, c.z, c.w, 1.0, c.l, c.yaw, col, 0, 0.65);
+    const hood = at(0, 1.32, c.l * 0.24);
+    dynMesh.addRotBox(hood[0], hood[1], hood[2], c.w * 0.86, 0.35, c.l * 0.34, c.yaw, col, 0, 0.75);
 
-    // 4 Wheels
+    // Front & rear metallic bumpers
+    const fBump = at(0, 0.56, c.l * 0.51);
+    const rBump = at(0, 0.56, -c.l * 0.51);
+    dynMesh.addRotBox(fBump[0], fBump[1], fBump[2], c.w * 0.94, 0.35, 0.35, c.yaw, [0.22, 0.24, 0.28], 0, 0.5);
+    dynMesh.addRotBox(rBump[0], rBump[1], rBump[2], c.w * 0.94, 0.35, 0.35, c.yaw, [0.22, 0.24, 0.28], 0, 0.5);
+
+    // Cabin + glossy tinted glass windows
+    const cab = at(0, 1.82, -0.35);
+    const cabCol = c.isPolice ? [0.94, 0.96, 0.98] : c.kind === 'van' ? col : [0.12, 0.18, 0.24];
+    dynMesh.addRotBox(cab[0], cab[1], cab[2], c.w * 0.82, 0.92, c.l * 0.48, c.yaw, cabCol, 0, 0.85);
+    const roof = at(0, 2.3, -0.35);
+    dynMesh.addRotBox(roof[0], roof[1], roof[2], c.w * 0.78, 0.16, c.l * 0.42, c.yaw, c.isPolice ? [0.95, 0.96, 0.98] : col, 0, 0.7);
+
+    // Sports rear spoiler wing!
+    if (c.kind === 'sport') {
+      const wing = at(0, 1.66, -c.l * 0.44);
+      dynMesh.addRotBox(wing[0], wing[1], wing[2], c.w * 0.92, 0.16, 0.65, c.yaw, [0.12, 0.14, 0.18], 0, 0.5);
+    }
+
+    // Taxi glowing yellow roof sign!
+    if (c.kind === 'taxi') {
+      const sign = at(0, 2.55, -0.2);
+      dynMesh.addRotBox(sign[0], sign[1], sign[2], 1.3, 0.42, 0.55, c.yaw, [1.0, 0.9, 0.3], 0.9);
+    }
+
+    // 4 Wheels with bright alloy rims!
     for (const wz of [-c.l * 0.33, c.l * 0.33]) {
       for (const wx of [-c.w * 0.48, c.w * 0.48]) {
         const wp = at(wx, 0.52, wz);
-        dynMesh.addRotBox(wp[0], wp[1], wp[2], 0.55, 1.0, 1.05, c.yaw, [0.08, 0.09, 0.11]);
+        dynMesh.addRotBox(wp[0], wp[1], wp[2], 0.58, 1.02, 1.08, c.yaw, [0.08, 0.09, 0.11]);
+        const rim = at(wx * 1.14, 0.52, wz);
+        dynMesh.addRotBox(rim[0], rim[1], rim[2], 0.16, 0.56, 0.56, c.yaw, [0.84, 0.88, 0.92], 0.22, 0.9);
       }
     }
 
-    // Headlights (bright cream-yellow) & Taillights (crimson)
+    // Headlights + bright brake lights
     for (const hx of [-c.w * 0.34, c.w * 0.34]) {
-      const hl = at(hx, 0.95, c.l * 0.51);
-      dynMesh.addRotBox(hl[0], hl[1], hl[2], 0.65, 0.35, 0.18, c.yaw, [1.0, 0.96, 0.78], 1.0);
-      const tl = at(hx, 0.95, -c.l * 0.51);
-      dynMesh.addRotBox(tl[0], tl[1], tl[2], 0.7, 0.32, 0.18, c.yaw, [0.98, 0.2, 0.24], 0.95);
+      const hl = at(hx, 0.94, c.l * 0.52);
+      dynMesh.addRotBox(hl[0], hl[1], hl[2], 0.72, 0.36, 0.18, c.yaw, [1.0, 0.96, 0.78], 1.0);
+      const tl = at(hx, 0.94, -c.l * 0.52);
+      dynMesh.addRotBox(tl[0], tl[1], tl[2], 0.76, 0.34, 0.18, c.yaw, c.braking ? [1.0, 0.14, 0.18] : [0.85, 0.18, 0.22], c.braking ? 1.0 : 0.75);
     }
 
-    // Police flashing lightbar!
+    // Projected headlight beam glow on asphalt for player's car!
+    if (c === player.car) {
+      const beam = at(0, 0.08, c.l * 0.5 + 5.5);
+      dynMesh.addRotPlane(beam[0], beam[1], beam[2], c.w * 1.45, 9.5, c.yaw, [0.32, 0.30, 0.24], 0.4);
+    }
+
+    // Flashing Police Lightbar
     if (c.isPolice) {
       const blink = Math.floor(timeSec * 9) % 2 === 0;
-      const lbL = at(-0.65, 2.48, -0.2);
-      const lbR = at(0.65, 2.48, -0.2);
-      dynMesh.addRotBox(lbL[0], lbL[1], lbL[2], 1.0, 0.32, 0.5, c.yaw, blink ? [0.98, 0.18, 0.24] : [0.22, 0.1, 0.14], blink ? 1.0 : 0.2);
-      dynMesh.addRotBox(lbR[0], lbR[1], lbR[2], 1.0, 0.32, 0.5, c.yaw, !blink ? [0.18, 0.58, 1.0] : [0.1, 0.14, 0.26], !blink ? 1.0 : 0.2);
+      const lbL = at(-0.68, 2.52, -0.2);
+      const lbR = at(0.68, 2.52, -0.2);
+      dynMesh.addRotBox(lbL[0], lbL[1], lbL[2], 1.05, 0.34, 0.52, c.yaw, blink ? [1.0, 0.16, 0.22] : [0.22, 0.08, 0.12], blink ? 1.0 : 0.2);
+      dynMesh.addRotBox(lbR[0], lbR[1], lbR[2], 1.05, 0.34, 0.52, c.yaw, !blink ? [0.16, 0.58, 1.0] : [0.08, 0.12, 0.24], !blink ? 1.0 : 0.2);
     }
   }
 
-  function addPlayerOnFootToMesh() {
-    if (player.car) return;
-    const swing = Math.sin(player.walkPhase) * 0.45;
-    const s = Math.sin(player.yaw);
-    const cs = Math.cos(player.yaw);
-    const at = (lx, ly, lz) => [player.x + lx * cs + lz * s, player.y + ly, player.z - lx * s + lz * cs];
+  // Articulated 3D Person renderer (used for BOTH player on foot AND 38 pedestrians!)
+  function addPersonToMesh(x, y, z, yaw, walkPhase, shirt, pants, skin, hair) {
+    const swing = Math.sin(walkPhase) * 0.42;
+    const s = Math.sin(yaw), cs = Math.cos(yaw);
+    const at = (lx, ly, lz) => [x + lx * cs + lz * s, y + ly, z - lx * s + lz * cs];
 
-    // Legs
-    const legL = at(-0.32, 0.55, swing);
-    const legR = at(0.32, 0.55, -swing);
-    dynMesh.addRotBox(legL[0], legL[1], legL[2], 0.42, 1.1, 0.42, player.yaw, [0.16, 0.22, 0.34]);
-    dynMesh.addRotBox(legR[0], legR[1], legR[2], 0.42, 1.1, 0.42, player.yaw, [0.16, 0.22, 0.34]);
-    // Hawaiian Vice Teal Shirt Torso
-    dynMesh.addRotBox(player.x, player.y + 1.55, player.z, 1.1, 1.1, 0.62, player.yaw, [0.18, 0.84, 0.78]);
-    // Head
-    dynMesh.addRotBox(player.x, player.y + 2.48, player.z, 0.72, 0.72, 0.72, player.yaw, [0.92, 0.76, 0.62]);
+    // Contact shadow
+    dynMesh.addPlane(x, y + 0.04, z, 1.5, 1.5, [0.05, 0.06, 0.08]);
+
+    // Animated legs
+    const legL = at(-0.26, 0.55, swing);
+    const legR = at(0.26, 0.55, -swing);
+    dynMesh.addRotBox(legL[0], legL[1], legL[2], 0.38, 1.1, 0.38, yaw, pants);
+    dynMesh.addRotBox(legR[0], legR[1], legR[2], 0.38, 1.1, 0.38, yaw, pants);
+
+    // Torso
+    dynMesh.addRotBox(x, y + 1.56, z, 1.02, 1.05, 0.56, yaw, shirt);
+
+    // Animated swinging arms
+    const armL = at(-0.68, 1.52, -swing * 0.85);
+    const armR = at(0.68, 1.52, swing * 0.85);
+    dynMesh.addRotBox(armL[0], armL[1], armL[2], 0.3, 0.92, 0.32, yaw, skin);
+    dynMesh.addRotBox(armR[0], armR[1], armR[2], 0.3, 0.92, 0.32, yaw, skin);
+
+    // Head + Hair cap
+    dynMesh.addRotBox(x, y + 2.42, z, 0.66, 0.66, 0.66, yaw, skin);
+    dynMesh.addRotBox(x, y + 2.74, z, 0.7, 0.24, 0.7, yaw, hair);
+  }
+
+  function addChopperToMesh() {
+    if (wanted < 3) return;
+    const h = chopper;
+    const s = Math.sin(h.yaw), cs = Math.cos(h.yaw);
+    const at = (lx, ly, lz) => [h.x + lx * cs + lz * s, h.y + ly, h.z - lx * s + lz * cs];
+    // Fuselage + cockpit glass + tail boom
+    dynMesh.addRotBox(h.x, h.y, h.z, 3.4, 2.8, 7.2, h.yaw, [0.12, 0.16, 0.24], 0, 0.5);
+    const glass = at(0, 0.2, 3.2);
+    dynMesh.addRotBox(glass[0], glass[1], glass[2], 3.0, 1.8, 2.2, h.yaw, [0.22, 0.62, 0.82], 0.2, 0.9);
+    const tail = at(0, 0.4, -6.2);
+    dynMesh.addRotBox(tail[0], tail[1], tail[2], 0.9, 1.1, 7.0, h.yaw, [0.92, 0.94, 0.96]);
+    // Spinning main rotor blades
+    dynMesh.addRotBox(h.x, h.y + 2.1, h.z, 16.5, 0.18, 0.75, h.rotor, [0.16, 0.18, 0.22]);
+    dynMesh.addRotBox(h.x, h.y + 2.1, h.z, 0.75, 0.18, 16.5, h.rotor, [0.16, 0.18, 0.22]);
+    // Sweeping spotlight glow on the ground directly below!
+    dynMesh.addPlane(h.x, 0.1, h.z, 11, 11, [0.96, 0.94, 0.78], 0.55);
   }
 
   function renderWebGL() {
     if (!webglAvailable) return;
     gl.viewport(0, 0, glCanvas.width, glCanvas.height);
-    // Warm twilight sky clear color
-    gl.clearColor(0.28, 0.18, 0.25, 1.0);
+    gl.clearColor(0.24, 0.16, 0.26, 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
     let sx = 0, sy = 0;
@@ -1375,7 +1709,7 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
     }
 
     const aspect = glCanvas.width / Math.max(1, glCanvas.height);
-    const proj = mat4Perspective((62 * Math.PI) / 180, aspect, 0.5, 580);
+    const proj = mat4Perspective((62 * Math.PI) / 180, aspect, 0.5, 1100);
     const view = mat4LookAt(
       camPos.x + sx, camPos.y + sy, camPos.z,
       camLook.x, camLook.y, camLook.z,
@@ -1387,7 +1721,7 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
     gl.uniformMatrix4fv(uMVP, false, mvp);
     gl.uniform3f(uCamPos, camPos.x, camPos.y, camPos.z);
 
-    const stride = 10 * 4;
+    const stride = 11 * 4;
     const bindLayout = () => {
       gl.enableVertexAttribArray(locPos);
       gl.vertexAttribPointer(locPos, 3, gl.FLOAT, false, stride, 0);
@@ -1397,39 +1731,64 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
       gl.vertexAttribPointer(locCol, 3, gl.FLOAT, false, stride, 6 * 4);
       gl.enableVertexAttribArray(locEm);
       gl.vertexAttribPointer(locEm, 1, gl.FLOAT, false, stride, 9 * 4);
+      gl.enableVertexAttribArray(locSpec);
+      gl.vertexAttribPointer(locSpec, 1, gl.FLOAT, false, stride, 10 * 4);
     };
 
-    // 1. Draw entire static 3D city in ONE draw call!
+    // 1. Static 3D Metropolis (1 draw call!)
     gl.bindBuffer(gl.ARRAY_BUFFER, staticBuf);
     bindLayout();
-    gl.drawArrays(gl.TRIANGLES, 0, city.staticVerts.length / 10);
+    gl.drawArrays(gl.TRIANGLES, 0, city.staticVerts.length / 11);
 
-    // 2. Assemble and draw all dynamic 3D entities in ONE draw call!
+    // 2. Dynamic Entities (Cars, 38 Pedestrians, Player, Clouds, Chopper, Beacons, Particles)
     dynMesh.clear();
+
+    // Sunset Clouds overhead
+    for (const cl of clouds) {
+      dynMesh.addBox(cl.x, cl.y, cl.z, cl.sx, 3.8, cl.sz, [0.94, 0.68, 0.62], 0.72);
+    }
+
+    // Cars (culled softly beyond 360u for speed)
     for (const c of cars) {
       if (c.isBoss && c.hp <= 0) continue;
+      if (Math.hypot(c.x - camPos.x, c.z - camPos.z) > 420) continue;
       addCarToMesh(c);
     }
-    addPlayerOnFootToMesh();
 
-    // Destructible crates
-    for (const cr of crates) {
-      if (!cr.alive) continue;
-      dynMesh.addBox(cr.x, 1.1, cr.z, 2.2, 2.2, 2.2, [0.88, 0.62, 0.24]);
+    // 38 Animated 3D Pedestrians (render within 240u of camera)
+    for (const p of pedestrians) {
+      if (Math.hypot(p.x - camPos.x, p.z - camPos.z) > 250) continue;
+      addPersonToMesh(p.x, p.y, p.z, p.yaw, p.walkPhase, p.shirt, p.pants, p.skin, p.hair);
     }
 
-    // Active Mission Beacons (tall glowing golden pillars + rotating briefcase)
+    // Player on foot
+    if (!player.car) {
+      addPersonToMesh(
+        player.x, player.y, player.z, player.yaw, player.walkPhase,
+        [0.16, 0.86, 0.80], [0.14, 0.20, 0.34], [0.94, 0.78, 0.64], [0.16, 0.12, 0.10],
+      );
+    }
+
+    // Police Chopper
+    addChopperToMesh();
+
+    // Crates
+    for (const cr of crates) {
+      if (!cr.alive) continue;
+      dynMesh.addBox(cr.x, 1.15, cr.z, 2.3, 2.3, 2.3, [0.88, 0.62, 0.24]);
+    }
+
+    // Mission Beacons
     const m = MISSIONS[missionIdx];
     const activeTargets = m.type === 'checkpoints'
       ? (missionTargets[checkpointIdx] ? [missionTargets[checkpointIdx]] : [])
       : missionTargets.filter((t) => !t.done);
-
     for (const t of activeTargets) {
-      dynMesh.addRotBox(t.x, 18, t.z, 1.8, 36, 1.8, timeSec * 1.4, [0.98, 0.82, 0.22], 0.9);
-      dynMesh.addRotBox(t.x, 2.4 + Math.sin(timeSec * 4) * 0.6, t.z, 3.2, 2.0, 1.6, timeSec * 2.2, [1.0, 0.9, 0.4], 0.95);
+      dynMesh.addRotBox(t.x, 24, t.z, 2.0, 48, 2.0, timeSec * 1.4, [1.0, 0.84, 0.22], 0.95);
+      dynMesh.addRotBox(t.x, 2.6 + Math.sin(timeSec * 4) * 0.6, t.z, 3.4, 2.2, 1.8, timeSec * 2.2, [1.0, 0.92, 0.42], 1.0);
     }
 
-    // EMP Shockwave rings
+    // EMP Shockwaves
     for (const sw of shockwaves) {
       const k = 1 - sw.life / sw.maxLife;
       const rad = sw.r + (sw.maxR - sw.r) * k;
@@ -1437,32 +1796,28 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
       for (let i = 0; i < segs; i++) {
         const a = (i / segs) * Math.PI * 2;
         dynMesh.addRotBox(
-          sw.x + Math.cos(a) * rad,
-          sw.y,
-          sw.z + Math.sin(a) * rad,
-          1.2, 1.2, (rad * 2 * Math.PI) / segs * 0.7,
-          -a,
-          [0.24, 0.86, 0.98],
-          1.0,
+          sw.x + Math.cos(a) * rad, sw.y, sw.z + Math.sin(a) * rad,
+          1.2, 1.2, (rad * 2 * Math.PI) / segs * 0.7, -a,
+          [0.24, 0.88, 1.0], 1.0,
         );
       }
     }
 
-    // 3D Particles
+    // Particles
     for (const p of particles) {
       const s = p.size * (p.life / p.maxLife);
-      dynMesh.addBox(p.x, p.y, p.z, s, s, s, p.col, 0.7);
+      dynMesh.addBox(p.x, p.y, p.z, s, s, s, p.col, 0.75);
     }
 
     if (dynMesh.data.length > 0) {
       gl.bindBuffer(gl.ARRAY_BUFFER, dynBuf);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(dynMesh.data), gl.DYNAMIC_DRAW);
       bindLayout();
-      gl.drawArrays(gl.TRIANGLES, 0, dynMesh.data.length / 10);
+      gl.drawArrays(gl.TRIANGLES, 0, dynMesh.data.length / 11);
     }
   }
 
-  // ===================== 2D GTA HUD OVERLAY (MINIMAP, SPEEDO, STARS) =====================
+  // ===================== 2D GTA HUD OVERLAY =====================
 
   function drawHudOverlay() {
     hudCtx.clearRect(0, 0, canvas.width, canvas.height);
@@ -1484,46 +1839,51 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
     const pz = player.car ? player.car.z : player.z;
     const pyaw = player.car ? player.car.yaw : player.yaw;
 
-    // --- 1. GTA RADAR MINIMAP (Bottom-Left) ---
-    const mapX = 96;
-    const mapY = HUD_H - 96;
-    const mapR = 72;
-    const scale = 0.25;
+    // --- 1. ROTATING GTA RADAR MINIMAP (7x7 avenues + coastline + pedestrians + traffic) ---
+    const mapX = 96, mapY = HUD_H - 96, mapR = 72;
+    const scale = 0.17;
 
     hudCtx.save();
     hudCtx.beginPath();
     hudCtx.arc(mapX, mapY, mapR, 0, Math.PI * 2);
-    hudCtx.fillStyle = 'rgba(10, 14, 22, 0.82)';
+    hudCtx.fillStyle = 'rgba(10, 14, 22, 0.84)';
     hudCtx.fill();
     hudCtx.clip();
 
-    // Rotate minimap around player heading so UP = forward!
     hudCtx.translate(mapX, mapY);
     hudCtx.rotate(pyaw);
 
-    // Draw roads on radar
-    hudCtx.strokeStyle = 'rgba(148, 163, 184, 0.38)';
-    hudCtx.lineWidth = 6;
+    // Ocean edge on radar
+    hudCtx.fillStyle = 'rgba(14, 116, 144, 0.45)';
+    hudCtx.fillRect((BEACH_X - px) * scale, -220, 120, 440);
+
+    // 7x7 Roads
+    hudCtx.strokeStyle = 'rgba(148, 163, 184, 0.36)';
+    hudCtx.lineWidth = 4.5;
     for (const rc of ROAD_COORDS) {
       const rx = (rc - px) * scale;
       const rz = (rc - pz) * scale;
-      hudCtx.beginPath();
-      hudCtx.moveTo(rx, -180);
-      hudCtx.lineTo(rx, 180);
-      hudCtx.stroke();
-      hudCtx.beginPath();
-      hudCtx.moveTo(-180, rz);
-      hudCtx.lineTo(180, rz);
-      hudCtx.stroke();
+      hudCtx.beginPath(); hudCtx.moveTo(rx, -200); hudCtx.lineTo(rx, 200); hudCtx.stroke();
+      hudCtx.beginPath(); hudCtx.moveTo(-200, rz); hudCtx.lineTo(200, rz); hudCtx.stroke();
     }
 
-    // Paint Garages (emerald squares)
+    // 3 Paint Garages
     for (const g of city.garages) {
       hudCtx.fillStyle = '#34d399';
       hudCtx.fillRect((g.x - px) * scale - 4, (g.z - pz) * scale - 4, 8, 8);
     }
 
-    // Police & Boss blips
+    // Nearby pedestrians (subtle warm dots)
+    hudCtx.fillStyle = 'rgba(244, 241, 234, 0.45)';
+    for (const p of pedestrians) {
+      const bx = (p.x - px) * scale;
+      const bz = (p.z - pz) * scale;
+      if (Math.hypot(bx, bz) < mapR) {
+        hudCtx.fillRect(bx - 1, bz - 1, 2.2, 2.2);
+      }
+    }
+
+    // Vehicles, Police & Boss
     const blink = Math.floor(timeSec * 8) % 2 === 0;
     for (const c of cars) {
       if (c === player.car) continue;
@@ -1531,18 +1891,17 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
       const bz = (c.z - pz) * scale;
       if (c.isBoss && c.hp > 0) {
         hudCtx.fillStyle = '#fb7185';
-        hudCtx.beginPath();
-        hudCtx.arc(bx, bz, 6, 0, Math.PI * 2);
-        hudCtx.fill();
+        hudCtx.beginPath(); hudCtx.arc(bx, bz, 6, 0, Math.PI * 2); hudCtx.fill();
       } else if (c.isPolice && wanted > 0) {
         hudCtx.fillStyle = blink ? '#ef4444' : '#38bdf8';
-        hudCtx.beginPath();
-        hudCtx.arc(bx, bz, 3.8, 0, Math.PI * 2);
-        hudCtx.fill();
+        hudCtx.beginPath(); hudCtx.arc(bx, bz, 3.8, 0, Math.PI * 2); hudCtx.fill();
+      } else if (c.isTraffic) {
+        hudCtx.fillStyle = 'rgba(203, 213, 225, 0.55)';
+        hudCtx.fillRect(bx - 1.5, bz - 1.5, 3, 3);
       }
     }
 
-    // Active Mission Targets (gold dots)
+    // Mission Targets
     const m = MISSIONS[missionIdx];
     const activeTargets = m.type === 'checkpoints'
       ? (missionTargets[checkpointIdx] ? [missionTargets[checkpointIdx]] : [])
@@ -1551,20 +1910,14 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
       let tx = (t.x - px) * scale;
       let tz = (t.z - pz) * scale;
       const d = Math.hypot(tx, tz);
-      if (d > mapR - 9) {
-        tx = (tx / d) * (mapR - 9);
-        tz = (tz / d) * (mapR - 9);
-      }
+      if (d > mapR - 9) { tx = (tx / d) * (mapR - 9); tz = (tz / d) * (mapR - 9); }
       hudCtx.fillStyle = '#fbbf24';
-      hudCtx.beginPath();
-      hudCtx.arc(tx, tz, 5, 0, Math.PI * 2);
-      hudCtx.fill();
+      hudCtx.beginPath(); hudCtx.arc(tx, tz, 5, 0, Math.PI * 2); hudCtx.fill();
     }
 
     hudCtx.restore();
 
-    // Minimap border + Player arrow in center
-    hudCtx.strokeStyle = 'rgba(244, 241, 234, 0.32)';
+    hudCtx.strokeStyle = 'rgba(244, 241, 234, 0.34)';
     hudCtx.lineWidth = 2.5;
     hudCtx.beginPath();
     hudCtx.arc(mapX, mapY, mapR, 0, Math.PI * 2);
@@ -1579,11 +1932,26 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
     hudCtx.closePath();
     hudCtx.fill();
 
-    // --- 2. WANTED STARS & CASH/CAM (Top-Right with dark contrast pill) ---
-    hudCtx.save();
-    hudCtx.fillStyle = 'rgba(10, 14, 22, 0.76)';
+    // District name label right beneath radar!
+    let district = 'CENTRE-VILLE';
+    if (px > 340) district = 'PLAGE & MARINA';
+    else if (px < -150 && pz < -150) district = 'VILLAS DU NORD';
+    else if (px < -150 && pz > 150) district = 'PORT & CASCADES';
+    else if (px > -120 && px < 10 && pz > -120 && pz < 120) district = 'PARC CENTRAL';
+    hudCtx.fillStyle = 'rgba(10, 14, 22, 0.78)';
     hudCtx.beginPath();
-    hudCtx.roundRect(HUD_W - 236, 12, 220, 54, 12);
+    hudCtx.roundRect(mapX - 66, mapY + mapR - 8, 132, 20, 999);
+    hudCtx.fill();
+    hudCtx.fillStyle = '#e2e8f0';
+    hudCtx.font = '700 10px monospace';
+    hudCtx.textAlign = 'center';
+    hudCtx.fillText(district, mapX, mapY + mapR + 5);
+
+    // --- 2. WANTED STARS & CASH/CAM (Top-Right high contrast pill) ---
+    hudCtx.save();
+    hudCtx.fillStyle = 'rgba(10, 14, 22, 0.78)';
+    hudCtx.beginPath();
+    hudCtx.roundRect(HUD_W - 238, 12, 222, 54, 12);
     hudCtx.fill();
     hudCtx.strokeStyle = 'rgba(255,255,255,0.14)';
     hudCtx.lineWidth = 1;
@@ -1600,7 +1968,7 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
     hudCtx.fillText(`$${cash} · CAM: ${['3D CHASE', 'HÉLICO', 'CAPOT'][camMode]} [C]`, HUD_W - 28, 56);
     hudCtx.restore();
 
-    // --- 3. SPEEDOMETER + NITRO + EMP (Bottom-Right, widened for clean fit) ---
+    // --- 3. SPEEDOMETER + NITRO + EMP (Bottom-Right) ---
     const panelW = 216;
     const panelX = HUD_W - panelW - 18;
     const panelY = HUD_H - 94;
@@ -1623,7 +1991,6 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
       hudCtx.fillText('KM/H', panelX + 76, panelY + 32);
     }
 
-    // Nitro bar
     hudCtx.fillStyle = 'rgba(255,255,255,0.1)';
     hudCtx.fillRect(panelX + 14, panelY + 44, panelW - 28, 6);
     hudCtx.fillStyle = '#38bdf8';
@@ -1639,11 +2006,11 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
 
     // --- 4. ON-FOOT ENTER CAR PROMPT ---
     if (!player.car) {
-      const nearCar = cars.some((c) => !c.isBoss && Math.hypot(c.x - player.x, c.z - player.z) < 9.5);
+      const nearCar = cars.some((c) => !c.isBoss && Math.hypot(c.x - player.x, c.z - player.z) < 10.5);
       if (nearCar) {
         hudCtx.fillStyle = 'rgba(12, 16, 24, 0.84)';
         hudCtx.beginPath();
-        hudCtx.roundRect(HUD_W / 2 - 115, HUD_H - 64, 230, 34, 999);
+        hudCtx.roundRect(HUD_W / 2 - 118, HUD_H - 64, 236, 34, 999);
         hudCtx.fill();
         hudCtx.fillStyle = '#fbbf24';
         hudCtx.font = '700 13px monospace';
@@ -1652,7 +2019,7 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
       }
     }
 
-    // --- 5. BOSS HEALTH BAR (Top-Center) ---
+    // --- 5. BOSS HEALTH BAR ---
     if (bossTruck && bossTruck.hp > 0) {
       const bw = 280;
       const bx = (HUD_W - bw) / 2;
@@ -1670,13 +2037,13 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
       hudCtx.fillRect(bx, 38, bw * (bossTruck.hp / 5), 8);
     }
 
-    // --- 6. FLOATING MISSION / ACTION BANNER ---
+    // --- 6. FLOATING BANNER ---
     if (bannerTimer > 0 && bannerMsg) {
       hudCtx.save();
       hudCtx.globalAlpha = Math.min(1, bannerTimer * 2);
       hudCtx.fillStyle = 'rgba(12, 16, 24, 0.82)';
       hudCtx.beginPath();
-      hudCtx.roundRect(HUD_W / 2 - 220, 70, 440, 34, 999);
+      hudCtx.roundRect(HUD_W / 2 - 230, 70, 460, 34, 999);
       hudCtx.fill();
       hudCtx.fillStyle = '#fbbf24';
       hudCtx.font = '700 13px monospace';
@@ -1703,6 +2070,15 @@ export function createViceHorizon3DGame({ canvas, sound, onHint, onHud, onOverla
     if (e.code === 'KeyH') {
       sound.tone(330, { type: 'sawtooth', duration: 0.22, gain: 0.14 });
       sound.tone(415, { type: 'sawtooth', duration: 0.22, gain: 0.12 });
+      // Honking makes nearby pedestrians scatter!
+      const hx = player.car ? player.car.x : player.x;
+      const hz = player.car ? player.car.z : player.z;
+      for (const p of pedestrians) {
+        if (Math.hypot(p.x - hx, p.z - hz) < 28) {
+          p.fleeTimer = 2.0;
+          p.yaw = Math.atan2(p.x - hx, p.z - hz);
+        }
+      }
     }
     if (e.code === 'KeyR') resetMission(missionIdx);
   }

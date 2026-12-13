@@ -13,7 +13,7 @@ const GAMES = [
     title: 'Vice Horizon 3D',
     genre: 'Monde Ouvert · Action GTA 3D (WebGL)',
     accent: '#fb923c',
-    desc: 'Ville ouverte en 3D temps réel : explorez à pied ou volez n’importe quel véhicule, driftez, sautez sur des rampes, semez la police (5★) via l’Atelier Peinture et détruisez le Boss Béhémoth Blindé.',
+    desc: 'Métropole 3D géante (6 quartiers : Centre-Ville, Plage & Marina, Villas, Parc, Port) : 38 piétons animés, trafic vivant, hélicoptère de police 3★+, rampes 3D, ateliers peinture et Boss Béhémoth.',
     controls: [
       { key: 'WASD / Flèches', label: 'Conduire / Marcher' },
       { key: 'E', label: 'Monter / Sortir' },
