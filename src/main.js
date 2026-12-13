@@ -1,11 +1,31 @@
 import { sound } from './audio.js';
 import { loadProgress, saveProgress } from './storage.js';
+import { createViceHorizon3DGame } from './games/viceHorizon3d.js';
 import { createEchoChronoGame } from './games/echoChrono.js';
 import { createSynthDeriveGame } from './games/synthDerive.js';
 import { createGravitePortailsGame } from './games/gravitePortails.js';
 import { createLumenGame } from './games/lumen.js';
 
 const GAMES = [
+  {
+    id: 'vice',
+    featured: true,
+    title: 'Vice Horizon 3D',
+    genre: 'Monde Ouvert · Action GTA 3D (WebGL)',
+    accent: '#fb923c',
+    desc: 'Ville ouverte en 3D temps réel : explorez à pied ou volez n’importe quel véhicule, driftez, sautez sur des rampes, semez la police (5★) via l’Atelier Peinture et détruisez le Boss Béhémoth Blindé.',
+    controls: [
+      { key: 'WASD / Flèches', label: 'Conduire / Marcher' },
+      { key: 'E', label: 'Monter / Sortir' },
+      { key: 'Shift / Espace', label: 'Nitro / Drift' },
+      { key: 'Clic G / X', label: 'Impulsion EMP' },
+      { key: 'C', label: 'Caméra 3D' },
+    ],
+    touchMode: 'dpad-action',
+    touchActionLabel: 'EMP',
+    factory: createViceHorizon3DGame,
+    statText: (p) => `${p.vice?.cleared || 0}/${p.vice?.total || 5} missions`,
+  },
   {
     id: 'echo',
     title: 'Écho-Chrono',
@@ -307,6 +327,92 @@ function drawCardPreview(id, ctx, w, h, t) {
     ctx.arc(0, 0, 3.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+  } else if (id === 'vice') {
+    // Sunset coastal skyline + 3D perspective boulevard + sports car & police chase
+    const sky = ctx.createLinearGradient(0, 0, 0, h * 0.58);
+    sky.addColorStop(0, '#14192a');
+    sky.addColorStop(0.6, '#2b2238');
+    sky.addColorStop(1, '#c2594a');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, w, h);
+
+    // Warm sunset sun disc
+    const sunGrad = ctx.createRadialGradient(w * 0.5, h * 0.5, 6, w * 0.5, h * 0.5, 58);
+    sunGrad.addColorStop(0, '#fde68a');
+    sunGrad.addColorStop(0.5, 'rgba(251, 146, 60, 0.55)');
+    sunGrad.addColorStop(1, 'rgba(251, 146, 60, 0)');
+    ctx.fillStyle = sunGrad;
+    ctx.beginPath();
+    ctx.arc(w * 0.5, h * 0.5, 58, 0, Math.PI * 2);
+    ctx.fill();
+
+    // City skyline silhouettes + glowing windows
+    const towers = [
+      [0.06, 0.14, 0.08], [0.16, 0.22, 0.09], [0.27, 0.18, 0.07],
+      [0.66, 0.24, 0.08], [0.76, 0.16, 0.09], [0.87, 0.2, 0.08],
+    ];
+    for (const [tx, th, tw] of towers) {
+      const bx = w * tx;
+      const bw = w * tw;
+      const bh = h * th;
+      const by = h * 0.54 - bh;
+      ctx.fillStyle = '#121826';
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.fillStyle = '#fde68a';
+      for (let wy = by + 6; wy < h * 0.52; wy += 9) {
+        ctx.fillRect(bx + 5, wy, bw - 10, 2.5);
+      }
+    }
+
+    // Ground & 3D perspective asphalt boulevard
+    ctx.fillStyle = '#18222a';
+    ctx.fillRect(0, h * 0.54, w, h * 0.46);
+    ctx.fillStyle = '#14171f';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.44, h * 0.54);
+    ctx.lineTo(w * 0.56, h * 0.54);
+    ctx.lineTo(w * 0.88, h);
+    ctx.lineTo(w * 0.12, h);
+    ctx.closePath();
+    ctx.fill();
+
+    // Moving yellow dashed road stripes in perspective
+    ctx.fillStyle = '#fbbf24';
+    const scroll = (t * 2.2) % 1;
+    for (let i = 0; i < 6; i++) {
+      const p = ((i + scroll) / 6);
+      const y1 = h * 0.54 + p * p * (h * 0.46);
+      const y2 = h * 0.54 + Math.min(1, p + 0.08) * Math.min(1, p + 0.08) * (h * 0.46);
+      const sw = 1.5 + p * 6;
+      ctx.fillRect(w * 0.5 - sw / 2, y1, sw, Math.max(2, y2 - y1));
+    }
+
+    // Pursuing police interceptor flashing lights in distance
+    const blink = Math.floor(t * 9) % 2 === 0;
+    const copX = w * 0.43 + Math.sin(t * 2.2) * 10;
+    const copY = h * 0.68;
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(copX - 16, copY - 7, 32, 14);
+    ctx.fillStyle = blink ? '#ef4444' : '#38bdf8';
+    ctx.fillRect(copX - 9, copY - 10, 8, 3);
+    ctx.fillStyle = !blink ? '#ef4444' : '#38bdf8';
+    ctx.fillRect(copX + 1, copY - 10, 8, 3);
+
+    // Foreground sunset sports coupe drifting
+    const carX = w * 0.54 + Math.sin(t * 1.8) * 26;
+    const carY = h * 0.83;
+    ctx.fillStyle = '#fb923c';
+    ctx.beginPath();
+    ctx.roundRect(carX - 28, carY - 11, 56, 20, 5);
+    ctx.fill();
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.roundRect(carX - 18, carY - 19, 36, 11, 4);
+    ctx.fill();
+    // Glowing taillights
+    ctx.fillStyle = '#fb7185';
+    ctx.fillRect(carX - 24, carY - 3, 9, 4);
+    ctx.fillRect(carX + 15, carY - 3, 9, 4);
   }
 }
 
@@ -332,8 +438,8 @@ function stopMenuPreviews() {
 
 function renderMenu() {
   const progress = loadProgress();
-  const totalCleared = progress.echo.cleared + progress.gravity.cleared + progress.lumen.cleared;
-  const totalLevels = progress.echo.total + progress.gravity.total + progress.lumen.total;
+  const totalCleared = (progress.vice?.cleared || 0) + progress.echo.cleared + progress.gravity.cleared + progress.lumen.cleared;
+  const totalLevels = (progress.vice?.total || 5) + progress.echo.total + progress.gravity.total + progress.lumen.total;
   totalProgressEl.innerHTML = `Niveaux réussis : <strong>${totalCleared}/${totalLevels}</strong>`;
 
   gamesGrid.innerHTML = '';
@@ -342,7 +448,7 @@ function renderMenu() {
   for (const g of GAMES) {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'game-card';
+    btn.className = g.featured ? 'game-card featured' : 'game-card';
     btn.id = `card-${g.id}`;
 
     const controlsHtml = g.controls
@@ -537,7 +643,7 @@ function launchGame(meta) {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'level-dot-btn';
-        const isBoss = total >= 10 && i === total - 1;
+        const isBoss = total >= 5 && i === total - 1;
         if (isBoss) b.classList.add('boss');
         if (i === currentIdx) b.classList.add('active');
         if (clearedSet && clearedSet.has(i)) b.classList.add('cleared');

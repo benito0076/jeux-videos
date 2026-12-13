@@ -251,6 +251,31 @@ body::before {
   border-bottom: 1px solid var(--border-subtle);
 }
 
+.game-card.featured {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+}
+
+.game-card.featured .card-preview-wrap {
+  aspect-ratio: auto;
+  min-height: 215px;
+  border-bottom: none;
+  border-right: 1px solid var(--border-subtle);
+}
+
+@media (max-width: 780px) {
+  .game-card.featured {
+    grid-template-columns: 1fr;
+  }
+  .game-card.featured .card-preview-wrap {
+    aspect-ratio: 16 / 8.5;
+    min-height: 0;
+    border-right: none;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+}
+
 .card-preview-canvas {
   display: block;
   width: 100%;

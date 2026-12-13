@@ -1,8 +1,9 @@
-// Persistent progress & high-score storage for Atelier IV (Édition Augmentée)
+// Persistent progress & high-score storage for Atelier V
 
 const KEY = 'atelier_iv_progress_v1';
 
 const DEFAULT_DATA = {
+  vice: { cleared: 0, total: 5 },
   echo: { cleared: 0, total: 10 },
   synth: { bestScore: 0, bestWave: 0 },
   gravity: { cleared: 0, total: 10 },
@@ -19,6 +20,7 @@ export function loadProgress() {
     if (!raw) return cloneDefaults();
     const parsed = JSON.parse(raw);
     return {
+      vice: { cleared: parsed.vice?.cleared || 0, total: 5 },
       echo: { cleared: parsed.echo?.cleared || 0, total: 10 },
       synth: { ...DEFAULT_DATA.synth, ...(parsed.synth || {}) },
       gravity: { cleared: parsed.gravity?.cleared || 0, total: 10 },
@@ -32,6 +34,7 @@ export function loadProgress() {
 export function saveProgress(updater) {
   const data = loadProgress();
   updater(data);
+  data.vice.total = 5;
   data.echo.total = 10;
   data.gravity.total = 10;
   data.lumen.total = 10;
